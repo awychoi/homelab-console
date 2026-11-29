@@ -629,7 +629,12 @@ snapshot repo files
   or GitHub's `published_at`; cached entries are refreshed once if they lack
   age metadata.
 - Cache TTL is six hours by default; the global **Check releases** action
-  forces a refresh. A GitHub token is optional but raises the anonymous API
+  forces a refresh. Connection-level failures (DNS, TLS, reset) are retried
+  twice in the request, and a check that still fails is retried after ten
+  minutes instead of waiting out the six-hour TTL, so one resolver blip cannot
+  pin “check failed” on Updates for hours. An HTTP status (404, 403, rate
+  limit) is authoritative and is never retried as if it were a network error.
+  A GitHub token is optional but raises the anonymous API
   limit. Page-specific release-check buttons were removed so there is exactly
   one release-check control.
 - The cache is scoped to the current fleet: when an image leaves every stack

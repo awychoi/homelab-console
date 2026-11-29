@@ -13,6 +13,8 @@ Two hard rules shape this module:
 
 Checks are cached on disk (default 6h) and every network failure is returned
 as data, not an exception, so one rate-limited API cannot blank the dashboard.
+A failed check is retried after ten minutes rather than the full success TTL,
+so a Wi-Fi or DNS blip cannot pin "check failed" on Updates for hours.
 """
 
 from __future__ import annotations
@@ -35,6 +37,14 @@ from . import util
 from .config import Settings
 
 USER_AGENT = "homelab-console/0.1 (+https://github.com/awychoi/homelab-console)"
+# A cache entry holding an error is retried on this schedule instead of the
+# six-hour success TTL.  A laptop waking from sleep or roaming Wi-Fi fails every
+# concurrent check at once; without a short retry those errors survive for the
+# whole TTL and look like a permanent outage.
+ERROR_RETRY_S = 600
+# Short in-request retries absorb a resolver hiccup before a check is recorded
+# as failed.  The delays stay small: an offline machine pays them per source.
+NETWORK_RETRY_DELAYS = (0.5, 1.5)
 PRERELEASE_RE = re.compile(r"(?:rc|beta|alpha|dev|nightly|canary|preview|snapshot|edge)", re.IGNORECASE)
 VARIANT_SUFFIXES = (
     "-alpine", "-slim", "-bookworm", "-bullseye", "-trixie", "-debian",
@@ -664,22 +674,38 @@ def tag_latest_for_arch(
 
 
 def http_json(url: str, headers: dict[str, str] | None = None, timeout: float = 20) -> tuple[int, Any, dict[str, str]]:
-    """Fetch JSON with urllib, falling back to curl for CA-store-less Pythons."""
+    """Fetch JSON with urllib, falling back to curl for CA-store-less Pythons.
+
+    Connection-level failures (DNS, TLS, reset) are retried on
+    ``NETWORK_RETRY_DELAYS``.  An HTTP response, including 404/403, is
+    authoritative and is never retried.
+    """
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json", **(headers or {})}
     request = urllib.request.Request(url, headers=request_headers)
-    try:
-        with util.urlopen(request, timeout=timeout) as response:
-            body = response.read().decode("utf-8", errors="replace")
-            return response.status, json.loads(body or "null"), {k.lower(): v for k, v in response.headers.items()}
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
+    last_error: Exception | None = None
+    for delay in (0.0, *NETWORK_RETRY_DELAYS):
+        if delay:
+            time.sleep(delay)
         try:
-            payload = json.loads(body or "null")
-        except ValueError:
-            payload = body
-        return exc.code, payload, {k.lower(): v for k, v in (exc.headers or {}).items()}
-    except (urllib.error.URLError, ssl.SSLError, OSError):
-        return _curl_json(url, request_headers, timeout)
+            with util.urlopen(request, timeout=timeout) as response:
+                body = response.read().decode("utf-8", errors="replace")
+                return response.status, json.loads(body or "null"), {k.lower(): v for k, v in response.headers.items()}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(body or "null")
+            except ValueError:
+                payload = body
+            return exc.code, payload, {k.lower(): v for k, v in (exc.headers or {}).items()}
+        except (urllib.error.URLError, ssl.SSLError, OSError) as exc:
+            last_error = exc
+            try:
+                return _curl_json(url, request_headers, timeout)
+            except Exception as curl_error:  # curl reports DNS/TLS failures as RuntimeError
+                last_error = curl_error
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("network request failed")
 
 
 def _curl_quote(value: str) -> str:
@@ -985,10 +1011,16 @@ class ReleaseService:
                 and cached.latest
                 and "latest_by_platform" not in cached.extra
             )
-            if cached and not force and not missing_age and not missing_platforms and now - cached.checked_at < ttl:
-                continue
-            if cached and cached.error and now - cached.checked_at < 600:
-                continue
+            if cached and not force and not missing_age and not missing_platforms:
+                # A failed check must not be cached for the success TTL.  The
+                # old ordering tested the error TTL only after the success TTL
+                # had already continued, so one DNS blip pinned every source to
+                # "check failed" for six hours.
+                if cached.error:
+                    if now - cached.checked_at < ERROR_RETRY_S:
+                        continue
+                elif now - cached.checked_at < ttl:
+                    continue
             tasks.append(source)
 
         results: dict[str, Any] = {}

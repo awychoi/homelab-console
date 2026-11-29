@@ -312,7 +312,9 @@ class FleetMonitor:
             self.release_log.extend(f"error: {error}" for error in summary.get("errors") or [])
             if summary.get("errors"):
                 ttl = int(self.settings.get("release_ttl_s", 6 * 3600))
-                self._last_release_check = time.time() - ttl + 600
+                # The service retries failed entries after ERROR_RETRY_S; the
+                # next whole refresh has to arrive then, not at the success TTL.
+                self._last_release_check = time.time() - ttl + releases.ERROR_RETRY_S
             if self.on_releases_updated:
                 self.on_releases_updated(self.releases.status())
             self.request_refresh()

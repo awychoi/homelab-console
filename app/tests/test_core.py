@@ -458,6 +458,93 @@ class ReleaseCacheTests(unittest.TestCase):
         self.assertEqual(entry.kind, "github")
         self.assertEqual(entry.latest, "v1.0.0")
 
+    def test_failed_check_retries_on_the_short_ttl(self):
+        # A transient DNS failure must not be cached for the six-hour success
+        # TTL: after ERROR_RETRY_S the next refresh has to try again.
+        now = util.now_ts()
+        self.service.entries["caddy"] = releases.ReleaseEntry(
+            key="caddy", kind="dockerhub", label="caddy",
+            error="curl: (6) Could not resolve host: hub.docker.com",
+            checked_at=now - releases.ERROR_RETRY_S - 5,
+        )
+        tags = [{"name": "2.11.9", "last_updated": "2026-11-20T10:00:00Z"}]
+        with unittest.mock.patch.object(releases, "dockerhub_tags", return_value=tags) as fetch:
+            summary = self.service.refresh([{"repo": "caddy"}])
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(summary["checked"], 1)
+        self.assertEqual(summary["errors"], [])
+        entry = self.service.entries["caddy"]
+        self.assertEqual(entry.error, "")
+        self.assertEqual(entry.latest, "2.11.9")
+
+    def test_fresh_failure_is_not_retried_immediately(self):
+        now = util.now_ts()
+        self.service.entries["caddy"] = releases.ReleaseEntry(
+            key="caddy", kind="dockerhub", label="caddy", error="offline",
+            checked_at=now - 60,
+        )
+        with unittest.mock.patch.object(
+            releases, "dockerhub_tags", side_effect=AssertionError("no network expected")
+        ):
+            summary = self.service.refresh([{"repo": "caddy"}])
+        self.assertEqual(summary["checked"], 0)
+        self.assertEqual(self.service.entries["caddy"].error, "offline")
+
+    def test_successful_check_keeps_the_long_ttl(self):
+        now = util.now_ts()
+        self.service.entries["caddy"] = releases.ReleaseEntry(
+            key="caddy", kind="dockerhub", label="caddy", latest="2.11.9",
+            published_at=now, checked_at=now - 3600,
+            extra={"latest_by_platform": {"plain:amd64": "2.11.9"}},
+        )
+        with unittest.mock.patch.object(
+            releases, "dockerhub_tags", side_effect=AssertionError("no network expected")
+        ):
+            summary = self.service.refresh([{"repo": "caddy"}])
+        self.assertEqual(summary["checked"], 0)
+
+    def test_http_json_retries_a_connection_failure(self):
+        import urllib.error
+
+        with (
+            unittest.mock.patch.object(
+                releases.util, "urlopen", side_effect=urllib.error.URLError("dns")
+            ),
+            unittest.mock.patch.object(
+                releases,
+                "_curl_json",
+                side_effect=[RuntimeError("curl: (6) Could not resolve host"), (200, {"ok": True}, {})],
+            ) as curl,
+            unittest.mock.patch.object(releases.time, "sleep") as sleep,
+        ):
+            status, payload, _ = releases.http_json("https://hub.docker.com/v2/x")
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        self.assertEqual(curl.call_count, 2)
+        self.assertEqual(
+            [call.args[0] for call in sleep.call_args_list], [releases.NETWORK_RETRY_DELAYS[0]]
+        )
+
+    def test_http_json_does_not_retry_an_http_response(self):
+        import io
+        import urllib.error
+
+        response = urllib.error.HTTPError(
+            "https://api.github.com/x", 404, "Not Found", {},
+            io.BytesIO(b'{"message": "Not Found"}'),
+        )
+        with (
+            unittest.mock.patch.object(releases.util, "urlopen", side_effect=response) as open_url,
+            unittest.mock.patch.object(
+                releases, "_curl_json", side_effect=AssertionError("curl not expected")
+            ),
+            unittest.mock.patch.object(releases.time, "sleep") as sleep,
+        ):
+            status, payload, _ = releases.http_json("https://api.github.com/x")
+        self.assertEqual(status, 404)
+        self.assertEqual(payload, {"message": "Not Found"})
+        self.assertEqual(open_url.call_count, 1)
+        sleep.assert_not_called()
+
 
 class TerminalAndDeletePathTests(unittest.TestCase):
     def test_terminal_command_is_interactive_and_lands_in_path(self):
