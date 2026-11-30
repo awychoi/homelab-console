@@ -684,3 +684,29 @@ def read_remote_files(host: Host, stack: str, remote_root: str = "/opt/stacks") 
 
 def remote_shell(host: Host, command: str, *, timeout: float = 60, key: Path | None = None):
     return _ssh(host, command, timeout=timeout, key=key)
+
+
+def remote_shell_streamed(
+    host: Host,
+    command: str,
+    *,
+    on_line,
+    timeout: float = 600,
+    heartbeat: float | None = 20.0,
+    on_heartbeat=None,
+    key: Path | None = None,
+):
+    """Run a remote command and deliver its output as it arrives.
+
+    Used for the steps that can legitimately take minutes (image pull, compose
+    recreate) so the run log keeps moving instead of going silent and looking
+    hung.
+    """
+    argv = ssh_argv(host, key=key) + [command]
+    return util.run_streamed(
+        argv,
+        on_line=on_line,
+        timeout=timeout,
+        heartbeat=heartbeat,
+        on_heartbeat=on_heartbeat,
+    )

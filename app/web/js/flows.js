@@ -1,5 +1,6 @@
 import { api, ApiError } from './api.js';
 import * as ui from './ui.js';
+import { trackRun } from './runwatch.js';
 
 const { esc, icon, toast, openModal, confirmDialog } = ui;
 
@@ -171,7 +172,7 @@ export async function showDeploy(ctx, host, name, action = 'up') {
         approve: checkbox ? checkbox.checked : true,
       });
       ref.close();
-      ui.runModal(ctx, result.run_id, `${host}/${name} · ${action}`);
+      trackRun(ctx, result.run_id, `${host}/${name} · ${action}`);
     } catch (error) {
       restore();
       if (error instanceof ApiError && error.status === 409) {
@@ -202,7 +203,7 @@ export async function showLifecycle(ctx, host, name, action) {
   if (!confirmed) return;
   try {
     const result = await api.post(`/api/stacks/${encodeURIComponent(host)}/${encodeURIComponent(name)}/lifecycle`, { action });
-    ui.runModal(ctx, result.run_id, `${host}/${name} · ${action}`);
+    trackRun(ctx, result.run_id, `${host}/${name} · ${action}`);
   } catch (error) {
     toast('Could not start action', 'err', ui.errorText(error));
   }
@@ -219,7 +220,7 @@ export async function showRollback(ctx, host, name, snapshotId) {
   if (!confirmed) return;
   try {
     const result = await api.post(`/api/stacks/${encodeURIComponent(host)}/${encodeURIComponent(name)}/rollback`, { snapshot_id: snapshotId });
-    ui.runModal(ctx, result.run_id, `rollback ${host}/${name}`);
+    trackRun(ctx, result.run_id, `rollback ${host}/${name}`);
   } catch (error) {
     toast('Rollback failed to start', 'err', ui.errorText(error));
   }
@@ -253,7 +254,7 @@ export async function showRotateSecret(ctx, host, name, key) {
       value: plan.value,
       review_hash: plan.review_hash,
     });
-    ui.runModal(ctx, result.run_id, `rotate ${key} · ${host}/${name}`);
+    trackRun(ctx, result.run_id, `rotate ${key} · ${host}/${name}`);
   } catch (error) {
     toast('Rotation failed to start', 'err', ui.errorText(error));
   }
@@ -539,7 +540,7 @@ export async function showUpdate(ctx, target, preferredAction = null) {
         review_hash: target.review_hashes?.[select.value] || '',
       });
       ref.close();
-      ui.runModal(ctx, result.run_id, `${target.host}/${target.stack} update`);
+      trackRun(ctx, result.run_id, `${target.host}/${target.stack} update`);
     } catch (error) {
       restore();
       if (error instanceof ApiError && error.status === 428) {
@@ -1291,7 +1292,7 @@ export function showPushBoth(ctx, repos) {
       ref.close();
       await ctx.refreshState({ force: true });
       toast('Queue started', 'ok', `${selected.length} project(s) · GitHub → Gitea`);
-      if (result.run_id) ui.runModal(ctx, result.run_id, 'Projects: GitHub + Gitea');
+      if (result.run_id) trackRun(ctx, result.run_id, 'Projects: GitHub + Gitea');
     } catch (error) {
       restore();
       ref.body.querySelector('#repo-queue-error')?.remove();

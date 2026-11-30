@@ -767,6 +767,31 @@ def compose(host: Host, stack_name: str, action: str, remote_root: str, *, extra
     return remote.remote_shell(host, _compose_command(stack_name, action, remote_root, extra), timeout=timeout)
 
 
+def compose_streamed(
+    host: Host,
+    stack_name: str,
+    action: str,
+    remote_root: str,
+    *,
+    on_line,
+    timeout: float = 600,
+    heartbeat: float | None = 20.0,
+    on_heartbeat=None,
+    extra: str = "",
+):
+    """Compose action whose output is handed over line by line (pull, up)."""
+    if host.local:
+        raise StackError("local compose actions are not supported (no Docker on this Mac)")
+    return remote.remote_shell_streamed(
+        host,
+        _compose_command(stack_name, action, remote_root, extra),
+        on_line=on_line,
+        timeout=timeout,
+        heartbeat=heartbeat,
+        on_heartbeat=on_heartbeat,
+    )
+
+
 def validate_remote(host: Host, files: dict[str, str], remote_root: str, *, timeout: float = 60) -> dict[str, Any]:
     """Validate compose in a temp dir on the host without touching /opt/stacks."""
     if host.local:

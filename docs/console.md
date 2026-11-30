@@ -649,6 +649,10 @@ snapshot repo files
 
 - Health transitions, release detections, deploys, updates, rollback and
   commits are recorded. Every run has a full log.
+- A running operation is tracked by a background status chip rather than a
+  modal. The chip keeps the elapsed time live and raises the full log when
+  clicked; runs started elsewhere (another tab, an automatic update, or before
+  a page reload) are picked up from the console's run list.
 - The workspace repository panel shows branch, last commit and dirty files under
   `stacks/` + `scripts/hosts.json`.
 - **Commit changes** writes a local git commit of exactly those paths. It never
@@ -899,6 +903,10 @@ The SPA is deliberately small, so shared primitives carry the consistency:
 - `web/js/ui.js` owns icons, toasts, modals, run streaming, formatting and the
   `plural()` helper. Add a new icon to `ICONS` rather than reaching for an
   external set.
+- `web/js/runwatch.js` owns the background run chips. It keeps its own SSE
+  stream per tracked run, so a run stays visible while no log window is open;
+  opening the log attaches a second stream and closing it does not disturb the
+  chip.
 - `web/js/views/common.js` owns `pageHead`, `statTile`, empty states, status
   pills and the resource thresholds (`memTone`, `diskTone`, `loadTone`). Use
   those helpers; do not duplicate thresholds or inline severity colours.

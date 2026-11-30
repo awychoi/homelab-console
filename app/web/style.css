@@ -1150,6 +1150,75 @@ textarea.code {
 .toast .toast-close:hover { background: var(--hover-strong); color: var(--text); }
 .toast .toast-close svg { width: 12px; height: 12px; margin: 0; }
 
+/* ------------------------------------------------- background run chips */
+/* Deliberately quiet: bottom-left, out of the toast lane, no dialog.  The
+   ticking clock and the pulsing dot are the "still alive" signal for a run
+   whose log is not open. */
+.run-watch {
+  position: fixed; left: 20px; bottom: 20px; z-index: 90;
+  display: flex; flex-direction: column; gap: 8px;
+  pointer-events: none;
+}
+.run-chip {
+  display: inline-flex; align-items: center; gap: 9px;
+  max-width: 340px; padding: 7px 11px 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--toast-bg);
+  color: var(--text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  font: inherit; font-size: 11.5px; text-align: left;
+  pointer-events: auto; cursor: pointer;
+  opacity: 0.94;
+  animation: toast-in .18s ease both;
+}
+.run-chip:hover { opacity: 1; border-color: var(--line-bright); }
+.run-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.run-chip.running { border-color: var(--border-ok); }
+.run-chip.bad { border-color: var(--border-bad); }
+.run-chip-dot {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 rgba(90, 162, 255, 0.5);
+  animation: run-pulse 1.9s ease-out infinite;
+}
+@keyframes run-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(90, 162, 255, 0.45); }
+  70% { box-shadow: 0 0 0 7px rgba(90, 162, 255, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(90, 162, 255, 0); }
+}
+.run-chip.ok .run-chip-dot { background: var(--accent); animation: none; }
+.run-chip.bad .run-chip-dot { background: var(--red); animation: none; }
+.run-chip-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.run-chip-title {
+  font-weight: 600; font-size: 11.5px; line-height: 1.25;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.run-chip-meta {
+  display: flex; gap: 4px; min-width: 0;
+  color: var(--muted); font-size: 10.5px; line-height: 1.25;
+}
+.run-chip-phase { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-chip-clock {
+  flex: none; color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.run-chip-action {
+  flex: none; margin-left: 2px; padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--accent-strong); font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.run-chip.bad .run-chip-action { color: var(--red); }
+@media (prefers-reduced-motion: reduce) {
+  .run-chip { animation: none; }
+  .run-chip-dot { animation: none; }
+}
+@media (max-width: 720px) {
+  .run-watch { left: 12px; right: 12px; bottom: 12px; }
+  .run-chip { max-width: none; }
+}
+
 /* ------------------------------------------------------------- utilities */
 .flex { display: flex; }
 .flex-col { display: flex; flex-direction: column; }

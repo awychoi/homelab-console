@@ -12,6 +12,7 @@ import hostsView from './views/hosts.js';
 import activityView from './views/activity.js';
 import settingsView from './views/settings.js';
 import { showCheckUpdates, showCommit } from './flows.js';
+import { syncRuns } from './runwatch.js';
 import { filterNoticeHtml, installNoticeDismissal, setDismissedNotices } from './notices.js';
 
 const WORKSPACES = [
@@ -112,6 +113,7 @@ const ctx = {
     try {
       const state = await api.get('/api/state');
       ctx.state = state;
+      syncRuns(ctx, state.runs || []);
       updateChrome();
       if (render && !ui.modalOpen() && !isEditing() && !ctx.suppressRender) {
         renderCurrent();
@@ -128,6 +130,7 @@ const ctx = {
       const bootstrap = await api.get('/api/bootstrap');
       ctx.bootstrap = bootstrap;
       ctx.state = bootstrap.state;
+      syncRuns(ctx, bootstrap.state?.runs || []);
       setDismissedNotices(bootstrap.settings?.dismissed_notices);
       if (bootstrap.settings?.theme) ctx.applyTheme(bootstrap.settings.theme);
       updateChrome();

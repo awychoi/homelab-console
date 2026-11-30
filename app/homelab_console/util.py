@@ -6,10 +6,12 @@ git repo full of operational state, so predictability beats cleverness.
 
 from __future__ import annotations
 
+import codecs
 import datetime as _dt
 import hashlib
 import json
 import os
+import queue
 import re
 import shlex
 import shutil
@@ -22,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 HERE = Path(__file__).resolve().parent
 APP_ROOT = HERE.parent
@@ -206,6 +208,114 @@ def run(
         if isinstance(stderr, bytes):
             stderr = stderr.decode(errors="replace")
         return subprocess.CompletedProcess(cmd, 124, stdout, (stderr + f"\ntimed out after {timeout}s").strip())
+
+
+_STREAM_LINE_LIMIT = 2000
+
+
+def run_streamed(
+    cmd: Sequence[str],
+    *,
+    on_line: Callable[[str], None],
+    timeout: float = 30,
+    env: dict[str, str] | None = None,
+    cwd: str | Path | None = None,
+    heartbeat: float | None = 20.0,
+    on_heartbeat: Callable[[float], None] | None = None,
+) -> subprocess.CompletedProcess:
+    """Run a command, handing each output line to ``on_line`` as it arrives.
+
+    ``run`` returns nothing until the child exits, which makes a legitimately
+    slow step (a multi-minute image pull) indistinguishable from a hang.  This
+    variant streams instead.  stdout and stderr are merged and split on
+    newlines *and* carriage returns because ``docker compose pull`` redraws
+    progress with ``\\r`` when it has no TTY.
+
+    When the child is quiet for ``heartbeat`` seconds, ``on_heartbeat`` gets the
+    elapsed seconds so the caller can log a sign of life.  ``on_line`` and
+    ``on_heartbeat`` run on the calling thread.
+    """
+    merged_env = {**child_env(), **(env or {})}
+    try:
+        proc = subprocess.Popen(
+            list(cmd),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+            env=merged_env,
+            cwd=str(cwd) if cwd else None,
+        )
+    except FileNotFoundError as exc:
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
+
+    events: queue.Queue[str | None] = queue.Queue()
+    collected: list[str] = []
+    stdout = proc.stdout
+
+    def pump() -> None:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        buffer = ""
+        try:
+            while stdout is not None:
+                chunk = os.read(stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                buffer += decoder.decode(chunk)
+                while True:
+                    cuts = [index for index in (buffer.find("\n"), buffer.find("\r")) if index >= 0]
+                    if not cuts:
+                        break
+                    cut = min(cuts)
+                    line, buffer = buffer[:cut], buffer[cut + 1 :]
+                    if line.strip():
+                        events.put(line)
+            buffer += decoder.decode(b"", True)
+            if buffer.strip():
+                events.put(buffer)
+        except (OSError, ValueError):
+            pass
+        finally:
+            events.put(None)
+
+    threading.Thread(target=pump, name="hlc-stream", daemon=True).start()
+
+    started = time.monotonic()
+    deadline = started + timeout if timeout and timeout > 0 else None
+    timed_out = False
+    try:
+        while True:
+            wait = heartbeat if heartbeat else 0.5
+            if deadline is not None:
+                wait = min(wait, max(0.05, deadline - time.monotonic()))
+            try:
+                item = events.get(timeout=max(0.05, wait))
+            except queue.Empty:
+                if deadline is not None and time.monotonic() >= deadline:
+                    timed_out = True
+                    proc.kill()
+                    break
+                if on_heartbeat and heartbeat:
+                    on_heartbeat(time.monotonic() - started)
+                continue
+            if item is None:
+                break
+            line = item[:_STREAM_LINE_LIMIT]
+            collected.append(line)
+            on_line(line)
+        returncode = proc.wait()
+    finally:
+        if stdout is not None:
+            try:
+                stdout.close()
+            except OSError:
+                pass
+
+    detail = ""
+    if timed_out:
+        returncode = 124
+        detail = f"timed out after {timeout}s"
+    return subprocess.CompletedProcess(cmd, returncode, "\n".join(collected), detail)
 
 
 def which(binary: str) -> str | None:

@@ -801,24 +801,119 @@ def _push(host: Host, stack: stacks.Stack, remote_root: str, log: Callable[[str]
     return result
 
 
+def _elapsed(seconds: float) -> str:
+    total = int(max(0.0, seconds))
+    if total < 60:
+        return f"{total}s"
+    return f"{total // 60}m{total % 60:02d}s"
+
+
+def _stream_step(host: Host, command: str, log: Callable[[str], None], *, label: str, timeout: float):
+    """Run a remote step, echoing output live and beating while it is quiet.
+
+    A pull can spend several minutes inside Docker without printing anything;
+    the heartbeat keeps the run log (and the SSE stream behind it) visibly
+    alive so an operator can tell work from a hang.
+    """
+
+    def line(text: str) -> None:
+        log("   " + text.strip()[:500])
+
+    def beat(seconds: float) -> None:
+        log(f"   … {label} — {_elapsed(seconds)} elapsed, still working")
+
+    return remote.remote_shell_streamed(
+        host,
+        command,
+        on_line=line,
+        timeout=timeout,
+        heartbeat=20.0,
+        on_heartbeat=beat,
+    )
+
+
 def _compose_recreate(host: Host, stack: stacks.Stack, remote_root: str, services: list[str], log: Callable[[str], None]) -> None:
     directory = f"{remote_root.rstrip('/')}/{stack.name}"
     quoted = " ".join(shlex.quote(service) for service in services if service)
     pull_cmd = f"cd {shlex.quote(directory)} && docker compose pull {quoted}".strip()
     log(f"   $ docker compose pull {quoted}")
-    pulled = remote.remote_shell(host, pull_cmd, timeout=600)
-    _log_output(pulled, log)
+    pulled = _stream_step(host, pull_cmd, log, label="pulling image", timeout=600)
     if pulled.returncode != 0:
         detail = f"{pulled.stdout or ''}\n{pulled.stderr or ''}"
         if "no matching manifest" in detail:
             log("   ! the tag has no image for this host's CPU architecture")
+        if pulled.returncode == 124:
+            log("   ! the pull hit its 600s budget and was cancelled")
         raise UpdateError(f"docker compose pull failed (rc={pulled.returncode})")
     up_cmd = f"cd {shlex.quote(directory)} && docker compose up -d --remove-orphans"
     log("   $ docker compose up -d --remove-orphans")
-    up = remote.remote_shell(host, up_cmd, timeout=300)
-    _log_output(up, log)
+    up = _stream_step(host, up_cmd, log, label="recreating containers", timeout=300)
     if up.returncode != 0:
         raise UpdateError(f"docker compose up failed (rc={up.returncode})")
+
+
+def _image_repository(value: str) -> str:
+    """``registry/repo:tag`` or ``registry/repo@sha256:...`` -> ``registry/repo``."""
+    bare = (value or "").strip().split("@", 1)[0]
+    head, _, tail = bare.rpartition(":")
+    if head and "/" not in tail:
+        return head
+    return bare
+
+
+def _image_if_unused(host: Host, reference: str, log: Callable[[str], None]) -> bool:
+    quoted = shlex.quote(reference)
+    used = remote.remote_shell(host, f"docker ps -aq --filter ancestor={quoted}", timeout=30)
+    if used.returncode != 0:
+        return False
+    if (used.stdout or "").strip():
+        log(f"   kept {reference} — a container still references it")
+        return False
+    removed = remote.remote_shell(host, f"docker image rm {quoted}", timeout=120)
+    return removed.returncode == 0
+
+
+def _cleanup_after_update(
+    host: Host, stack: stacks.Stack, target: dict[str, Any], log: Callable[[str], None]
+) -> dict[str, Any]:
+    """Reclaim disk after an update that has already been verified healthy.
+
+    Only two things are touched: older tags of the *same repository* that the
+    update just moved past, and dangling layers.  Docker refuses to remove
+    anything a container references, and the check is run per tag first so a
+    stopped-but-deployed stack keeps its image.  Failures here are reported and
+    ignored: disk hygiene must never fail an update that already went green.
+    """
+    keep = (target.get("new_value") or "").strip()
+    repository = _image_repository(keep)
+    removed: list[str] = []
+    reclaimed = ""
+
+    if repository:
+        listing = remote.remote_shell(
+            host, f"docker images {shlex.quote(repository)} --format '{{{{.Repository}}}}:{{{{.Tag}}}}'", timeout=60
+        )
+        current = keep.split("@", 1)[0]
+        for reference in sorted({line.strip() for line in (listing.stdout or "").splitlines() if line.strip()}):
+            if reference.endswith(":<none>") or reference == current:
+                continue
+            if _image_if_unused(host, reference, log):
+                removed.append(reference)
+
+    pruned = remote.remote_shell(host, "docker image prune -f", timeout=180)
+    for line in ((pruned.stdout or "") + (pruned.stderr or "")).splitlines():
+        if "reclaimed" in line.lower():
+            reclaimed = line.strip()
+            break
+
+    if removed:
+        log(f"   removed {len(removed)} superseded image tag(s): {', '.join(removed)}")
+    else:
+        log("   no superseded image tags to remove")
+    if reclaimed:
+        log(f"   {reclaimed}")
+    return {"removed": removed, "reclaimed": reclaimed}
+
 
 
 def _compose_up(host: Host, stack: stacks.Stack, remote_root: str, log: Callable[[str], None]) -> None:
@@ -895,12 +990,21 @@ def perform_update(
                 f"health check did not pass within {health.get('timeout')}s: {describe_health(health)}",
                 details={"health": health},
             )
+        cleanup: dict[str, Any] = {}
+        if settings.get("prune_images_after_update", True) in (True, "true", 1, "1", "on"):
+            log(">> cleaning up old images")
+            try:
+                cleanup = _cleanup_after_update(host, updated, target, log)
+            except Exception as exc:  # disk hygiene must not fail a green update
+                log(f"   ! cleanup skipped: {exc}")
+                cleanup = {"error": str(exc)}
         summary = {
             "target": target,
             "snapshot": snapshot["id"],
             "file": mutation.file,
             "value": mutation.value,
             "health": health,
+            "cleanup": cleanup,
             "rolled_back": False,
         }
         log(f"✓ {stack.host}/{stack.name} updated — commit the repo change when ready")

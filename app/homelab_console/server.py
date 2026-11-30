@@ -1581,6 +1581,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 "auto_update_enabled",
                 "check_releases_on_start",
                 "dependencies_check_on_start",
+                "prune_images_after_update",
                 "gitea_prune",
                 "gitea_force",
                 "gitea_check_on_start",

@@ -373,6 +373,7 @@ function contentHtml(ctx) {
         </div>
         <div class="field"><label for="set-root">Remote stack root</label><input id="set-root" value="${esc(settings.remote_root || '/opt/stacks')}"><div class="hint">Where the console pushes stack directories on every host. Changing this does not move existing stacks.</div></div>
         <label class="check"><input type="checkbox" id="set-start-check" ${settings.check_releases_on_start ? 'checked' : ''}><span>Check upstream releases when the console starts.</span></label>
+        <label class="check"><input type="checkbox" id="set-prune" ${settings.prune_images_after_update ? 'checked' : ''}><span><strong>Clean up images after a verified update.</strong> Removes older tags of the same image that no container references, then prunes dangling layers. Everything removed is re-pullable from its registry.</span></label>
         <label class="check"><input type="checkbox" id="set-auto" ${autoEnabled ? 'checked' : ''}><span><strong>Enable automatic updates.</strong> Stacks with an “auto” policy update when the console sees a new stable release. Critical stacks are always excluded; every run still verifies health and rolls back compose files on failure.</span></label>
         <div class="btn-group mt-1"><button class="btn primary" data-action="save-settings">Save settings</button><span class="hint">Applies to this console immediately.</span></div>
       </div>
@@ -695,6 +696,7 @@ export default {
             health_timeout_s: Number(page.querySelector('#set-health').value),
             remote_root: page.querySelector('#set-root').value.trim(),
             check_releases_on_start: page.querySelector('#set-start-check').checked,
+            prune_images_after_update: page.querySelector('#set-prune').checked,
             auto_update_enabled: auto,
           });
           await ctx.reloadBootstrap();

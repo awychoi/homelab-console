@@ -355,14 +355,12 @@ class TaskManager:
 
             if action == "pull":
                 run.emit(">> docker compose pull")
-                pulled = stacks.compose(host, stack_name, "pull", self.settings.remote_root, timeout=600)
-                _emit_result(run, pulled)
+                pulled = _stream_compose(run, host, stack_name, "pull", self.settings.remote_root, timeout=600)
                 if pulled.returncode != 0:
                     raise stacks.StackError(f"docker compose pull failed (rc={pulled.returncode})")
             else:
                 run.emit(">> docker compose up -d --remove-orphans")
-                upped = stacks.compose(host, stack_name, "up", self.settings.remote_root, timeout=300)
-                _emit_result(run, upped)
+                upped = _stream_compose(run, host, stack_name, "up", self.settings.remote_root, timeout=300)
                 if upped.returncode != 0:
                     raise stacks.StackError(f"docker compose up failed (rc={upped.returncode})")
 
@@ -849,6 +847,32 @@ def rotate_secret(settings, store, run: Run, host, host_alias: str, stack_name: 
     run.emit(f"✓ rotated {spec.key}")
     store.add_event(
         "secrets", "success", f"{host_alias}/{stack_name}: rotated {spec.key}", host=host_alias, svc=stack_name
+    )
+
+
+def _fmt_elapsed(seconds: float) -> str:
+    total = int(max(0.0, seconds))
+    return f"{total}s" if total < 60 else f"{total // 60}m{total % 60:02d}s"
+
+
+def _stream_compose(run: Run, host, stack_name: str, action: str, remote_root: str, *, timeout: float):
+    """Run a compose pull/up, echoing progress and a heartbeat into the run."""
+
+    def line(text: str) -> None:
+        run.emit("   " + text.strip()[:600])
+
+    def beat(seconds: float) -> None:
+        run.emit(f"   … {action} — {_fmt_elapsed(seconds)} elapsed, still working")
+
+    return stacks.compose_streamed(
+        host,
+        stack_name,
+        action,
+        remote_root,
+        on_line=line,
+        timeout=timeout,
+        heartbeat=20.0,
+        on_heartbeat=beat,
     )
 
 

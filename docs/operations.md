@@ -47,6 +47,11 @@ back.
 - **History retention** — how many days of host/stack samples stay in SQLite.
 - **Health verification timeout** — how long an update waits for containers and
   loopback ports after a recreate.
+- **Clean up images after a verified update** — once the health check passes,
+  remove older tags of the image the update replaced (only tags no container
+  references) and prune dangling layers. On by default. Everything it removes
+  is re-pullable from its registry; a stopped-but-deployed stack keeps its
+  image because the container reference is checked first.
 - **Remote stack root** — where stacks are pushed on every host. Defaults to
   `/opt/stacks`. Changing it does not move existing stacks.
 - **Check releases on start** — refresh the upstream cache at launch.
@@ -223,8 +228,21 @@ snapshot repo files
   -> pull only the affected services
   -> docker compose up -d
   -> wait for Docker health and loopback TCP checks
+  -> clean up superseded images (optional, on by default)
   -> on failure: restore the snapshot, push, up again
 ```
+
+- **A slow step still shows life.** Pull and recreate stream their output into
+  the run log as it arrives, and print an `… still working` line with the
+  elapsed time every 20 seconds while Docker is quiet, so a multi-minute image
+  pull is visibly progressing instead of looking hung. The log is never
+  buffered to the end of the command.
+- **Runs start in the background, not in a popup.** Starting an update (or any
+  other run) shows a small status chip in the bottom-left corner: a pulsing
+  dot, the current step and a clock that ticks every second even between log
+  lines. Click the chip to raise the full live log; closing it only closes the
+  window, and the chip keeps tracking and reports the outcome. Running work is
+  also listed in Activity.
 
 - **Pins & releases** on the stack page shows the repo pin, running image and
   latest candidate. Docker Hub candidates are matched to the host's CPU
