@@ -286,7 +286,9 @@ rotatable: they must also change inside the database.
 - Container state, Docker health, restart counts, OOM kills, image tags and
   digests, and the compose project they belong to.
 - Per-stack status: `up`, `degraded`, `down`, `not deployed`, plus repo sync
-  state: `synced`, `drift`, `extra`, `unknown`.
+  state: `synced`, `drift`, `extra`, `unknown`. The badge follows the latest
+  fleet sample, so it can trail a just-completed deploy by one poll (about 30s);
+  the stack page re-reads its detail when that state moves.
 - Host-only directories under `/opt/stacks` are surfaced as unmanaged.
 - 24h samples power availability strips and temperature sparklines.
 
@@ -507,7 +509,8 @@ fields (`port`, `key`, `role`, `tags`, `added`). Unknown metadata and the
 - The deploy button sends the plan hash; if anything changed, the server
   returns 409 and the UI re-reviews instead of deploying blind. A request without
   a plan hash is rejected.
-- Destructive changes require an explicit checkbox; add-only files flow.
+- Destructive changes require an explicit checkbox in the dialog footer;
+  add-only files flow.
 - Compose is validated with `docker compose config --quiet` in a **temp
   staging directory** on the host *before* `/opt/stacks` is touched.
 - Push is a tar stream, then `docker compose up -d --remove-orphans`.

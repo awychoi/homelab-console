@@ -204,13 +204,22 @@ Data volumes are never copied automatically.
 - The **Diff** tab fetches host file hashes, shows additions/changes and any
   host-only files, and returns the plan hash used by the deploy.
 - A changed plan is rejected rather than applied blind. Overwriting host files
-  requires the review gate.
+  requires the review gate. The acknowledgement checkbox lives in the dialog
+  **footer**, next to the action button, so it stays visible under a long diff.
+  **Push & up** and **Pull & recreate** both push the repo files, so both use
+  the same gate; until it is ticked the primary button is disabled.
 - Host-only files are listed separately and are never uploaded or deleted by a
   push. Remove stale runtime files deliberately from the stack's **Files** tab.
 - **Folders** lists the host stack directory and bind mounts, with a **Terminal**
   action (the browser UI copies the SSH command instead).
 - If the repo hash and host hash diverge, the stack is marked **drift**. The fix
-  is a repo edit plus deploy, not an SSH edit.
+  is a repo edit plus deploy, not an SSH edit. A comment-only edit still counts:
+  the host file hashes differently until the new file is pushed.
+- The badge is a fleet sample, not a synchronous result. A completed deploy
+  pushes and verifies immediately, but the stack page can show the previous
+  sample for the next monitor interval (about 30 seconds). The page re-reads its
+  detail as soon as the sync state moves, so a successful deploy clears without
+  a reload.
 - Stacks live exactly at `stacks/<host>/<stack>/<compose-file>`. A compose file
   one directory deeper is not adopted; **Stacks** and `./hlc doctor` list
   those paths so you can move them. Files inside a valid stack (for example

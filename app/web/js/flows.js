@@ -147,21 +147,30 @@ export async function showDeploy(ctx, host, name, action = 'up') {
     ref.body.innerHTML = `<div class="success-box">${icon('check')}<div>This stack is already in sync with the host — there is nothing to push.</div></div>`;
     return;
   }
+  const approval = plan.destructive
+    ? `<label class="check modal-approve" id="deploy-approve"><input type="checkbox" id="reviewed"><span>I reviewed this diff and approve overwriting the host files.</span></label>`
+    : '';
   ref.body.innerHTML = `
-    ${plan.destructive ? `<div class="danger-box mb-2">${icon('alert')}<div><strong>This push overwrites files on the host.</strong> The diff below is the complete list; remote-only files are left untouched.</div></div>` : ''}
+    ${plan.destructive ? `<div class="danger-box mb-2">${icon('alert')}<div><strong>This push overwrites files on the host.</strong> The diff below is the complete list; remote-only files are left untouched. Tick the approval box in the footer to enable the action.</div></div>` : ''}
     ${!hasChanges ? `<div class="info-box mb-2">${icon('info')}<div>No file changes. The compose action will still run (recreate/restart as chosen).</div></div>` : ''}
     ${plan.remote_listing_complete === false ? `<div class="warn-box mb-2">${icon('alert')}<div><strong>Some host files could not be read.</strong> The plan cannot prove those paths are absent, so matching local files are treated as overwrites and require approval.</div></div>` : ''}
     ${renderPlan(plan)}
-    ${plan.destructive ? `<label class="check mt-2"><input type="checkbox" id="reviewed"><span>I reviewed this diff and want to overwrite the host files.</span></label>` : ''}
   `;
-  ref.footer.innerHTML = `<span class="note">${plan.checked_at ? `plan checked ${esc(ui.ago(plan.checked_at))}` : ''}</span><div class="spacer"></div>
+  // Keep the overwrite approval in the footer: a long diff pushes a body
+  // checkbox below the fold, leaving only a disabled primary button and no
+  // visible reason why the deploy will not start.
+  ref.footer.innerHTML = `${approval}<span class="note">${plan.checked_at ? `plan checked ${esc(ui.ago(plan.checked_at))}` : ''}</span><div class="spacer"></div>
     <button class="btn ghost" data-cancel>Cancel</button>
     <button class="btn primary" data-deploy ${plan.destructive ? 'disabled' : ''}>${esc(actionLabel)}</button>`;
   ref.footer.querySelector('[data-cancel]').addEventListener('click', ref.close);
-  const checkbox = ref.body.querySelector('#reviewed');
+  const checkbox = ref.footer.querySelector('#reviewed');
   const deployButton = ref.footer.querySelector('[data-deploy]');
   if (checkbox) {
-    checkbox.addEventListener('change', () => { deployButton.disabled = !checkbox.checked; });
+    deployButton.title = 'Tick the approval box to enable this action';
+    checkbox.addEventListener('change', () => {
+      deployButton.disabled = !checkbox.checked;
+      deployButton.title = checkbox.checked ? '' : 'Tick the approval box to enable this action';
+    });
   }
   deployButton.addEventListener('click', async () => {
     const restore = busy(deployButton, 'Starting…');

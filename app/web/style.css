@@ -1000,6 +1000,13 @@ table.data .actions { text-align: right; white-space: nowrap; }
 }
 .modal-foot .spacer { flex: 1; }
 .modal-foot .note { color: var(--dim); font-size: 11px; }
+.modal-foot .modal-approve {
+  flex: 0 1 420px; min-width: 0;
+  padding: 0; gap: 8px;
+  font-size: 11.5px; line-height: 1.35;
+}
+.modal-foot .modal-approve span { max-width: 390px; }
+.modal-foot .modal-approve input { margin-top: 1px; }
 
 /* --------------------------------------------------------------- wizard */
 .wizard-steps { display: flex; gap: 6px; margin-bottom: 18px; }
@@ -1412,6 +1419,9 @@ textarea.code {
   .modal-overlay { padding: 10px; }
   .modal { max-height: 94vh; }
   .modal-body { padding: 14px; }
+  .modal-foot { flex-wrap: wrap; }
+  .modal-foot .modal-approve { flex-basis: 100%; }
+  .modal-foot .modal-approve span { max-width: none; }
   .topbar-actions .updated { display: none; }
   .card-head { flex-wrap: wrap; }
   .card-head .card-actions { margin-left: 0; width: 100%; }

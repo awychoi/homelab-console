@@ -291,7 +291,34 @@ function secretsTab(ctx, host, name, detail) {
     </table></div></div>`;
 }
 
+// The stack detail is cached for its file editor, but its runtime is a fleet
+// sample that can be 30 seconds behind the state the page was repainted from.
+// Prefer the fresh state row so a just-finished deploy (or a container
+// stopping) cannot leave a stale drift/status badge on screen.
+function liveDetail(detail, stateRow) {
+  if (!detail || !stateRow) return detail;
+  return {
+    ...detail,
+    runtime: stateRow.runtime ?? detail.runtime ?? {},
+    targets: stateRow.targets ?? detail.targets ?? [],
+    updates: stateRow.updates ?? detail.updates ?? [],
+    unpinned: stateRow.unpinned ?? detail.unpinned ?? [],
+  };
+}
+
+function runtimeFingerprint(row) {
+  const runtime = row?.runtime || {};
+  return JSON.stringify([
+    runtime.status,
+    runtime.sync?.state,
+    runtime.running,
+    runtime.expected,
+    (runtime.containers || []).map((container) => [container.name, container.state, container.health]),
+  ]);
+}
+
 function contentHtml(ctx, host, name, detail, stateRow) {
+  detail = liveDetail(detail, stateRow);
   const runtime = detail?.runtime || stateRow?.runtime || {};
   const stack = detail?.stack || {};
   const files = detail?.files || [];
@@ -842,7 +869,11 @@ export default {
     // initial content may be a skeleton; attach whichever exists
     attach();
     const cached = getCache(ctx, host, name);
-    if (!cached || Date.now() - cached.fetchedAt > 15_000) {
+    const stateRow = (ctx.state?.stacks || []).find((row) => row.host === host && row.name === name);
+    const runtimeMoved = Boolean(
+      cached?.data && stateRow && runtimeFingerprint(cached.data) !== runtimeFingerprint(stateRow),
+    );
+    if (!cached || runtimeMoved || Date.now() - cached.fetchedAt > 15_000) {
       load();
     } else if (cached?.data) {
       // refresh the rendered cache age marker silently

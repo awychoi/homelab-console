@@ -102,6 +102,10 @@ function finish(watch, meta) {
     failed ? 9000 : 4200,
   );
   watch.ctx?.refreshState?.({ force: true });
+  // A run's finally block asks the monitor for a fresh sample, but that SSH
+  // collection can finish just after this refresh. One follow-up sample keeps
+  // a just-fixed drift badge from sitting stale for a whole poll interval.
+  setTimeout(() => watch.ctx?.refreshState?.({ force: true }), 2500);
   watch.timer = setTimeout(() => dismiss(watch), failed ? 30000 : 5000);
 }
 
