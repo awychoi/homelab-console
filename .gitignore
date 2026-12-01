@@ -2,6 +2,7 @@
 **/.env
 **/.env.*
 **/*.env
+app/favicon.svg
 
 # credential material — never commit (kept in sync with util.is_secret_file)
 **/*.pem
