@@ -72,11 +72,27 @@ function latestNote(target) {
   return ` <span class="sub text-warn">${esc(target.upstream_latest)} has no ${esc(target.platform || '')} build</span>`;
 }
 
+// The action belongs to a service (or to a set of services sharing one env
+// pin), so the service is the useful primary label; the stack is context.
+function targetServices(target) {
+  const affected = [...new Set((target.services_affected || []).filter(Boolean))];
+  return affected.length ? affected : (target.service ? [target.service] : []);
+}
+
+function serviceLabel(target) {
+  return targetServices(target).join(' + ');
+}
+
+function sharedPinNote(target) {
+  if (target.mechanism !== 'env' || targetServices(target).length < 2 || !target.key) return '';
+  return ` · shared <span class="mono">${esc(target.key)}</span>`;
+}
+
 function rowHtml(ctx, target) {
   const policy = policyFor(ctx, target.host, target.stack);
   const sourceLabel = target.source?.label || target.source?.kind || '—';
   return `<tr>
-    <td class="main-cell"><a class="stack-title" href="${stackHref(target.host, target.stack)}">${esc(target.stack)}</a><span class="sub">${hostLabel(target.host)} · ${esc(target.service)}</span></td>
+    <td class="main-cell"><a class="stack-title" href="${stackHref(target.host, target.stack)}" title="Open ${esc(target.host)}/${esc(target.stack)} stack">${esc(serviceLabel(target))}</a><span class="sub">${hostLabel(target.host)} · ${esc(target.stack)}${sharedPinNote(target)}</span></td>
     <td class="mono">${esc(target.current_display || target.current || '(none)')}${target.running_tag && target.running_tag !== target.current ? `<span class="sub">running ${esc(target.running_tag)}</span>` : ''}</td>
     <td class="mono">${target.latest ? `<a href="${esc(target.url || '#')}" target="_blank" rel="noopener">${esc(target.latest)} ${icon('external', 10)}</a>` : '<span class="dim">—</span>'}${target.latest ? `<span class="sub" ${target.latest_published ? `title="${esc(ui.dateTime(target.latest_published))}"` : ''}>${target.latest_published ? `released ${esc(ui.ago(target.latest_published))}` : 'release age unavailable'}</span>` : ''}${latestNote(target)}</td>
     <td>${esc(sourceLabel)}${target.error ? `<span class="sub text-warn">${esc(target.error.slice(0, 80))}</span>` : ''}</td>
@@ -140,7 +156,7 @@ function contentHtml(ctx) {
 
   <div class="card">
     <div class="table-wrap"><table class="data">
-      <thead><tr><th>Stack / service</th><th>Current</th><th>Latest</th><th>Source</th><th>Safety</th><th>Policy</th><th class="actions">Action</th></tr></thead>
+      <thead><tr><th>Service / stack</th><th>Current</th><th>Latest</th><th>Source</th><th>Safety</th><th>Policy</th><th class="actions">Action</th></tr></thead>
       <tbody>
         ${visible.length ? visible.map((target) => rowHtml(ctx, target)).join('') : `<tr><td colspan="7"><div class="empty empty-inline">
           ${summary.updates_available && filter.host !== 'all' ? `<strong>No updates match this host.</strong><p>Switch back to all hosts to see every pending update.</p><button class="btn mt-1" data-reset-updates-filter>Show all hosts</button>` : '<strong>Everything is up to date.</strong><p>Checks run every six hours and on demand. Compatibility-managed images and custom critical stacks are reported separately. If an image is unmanaged, add an update source in Settings.</p>'}
@@ -168,9 +184,9 @@ function contentHtml(ctx) {
   <details class="section disclosure" data-updates-details ${managedOpen ? 'open' : ''}>
     <summary class="section-title">Up-to-date and managed targets <span class="dim">(${upToDate.length})</span></summary>
     <div class="card mt-1"><div class="table-wrap"><table class="data">
-      <thead><tr><th>Stack / service</th><th>Current</th><th>Latest</th><th>Status</th><th>Source</th></tr></thead>
+      <thead><tr><th>Service / stack</th><th>Current</th><th>Latest</th><th>Status</th><th>Source</th></tr></thead>
       <tbody>${upToDate.map((target) => `<tr>
-        <td>${hostLabel(target.host)} / <a class="stack-title" href="${stackHref(target.host, target.stack)}">${esc(target.stack)}</a> <span class="mono tiny">${esc(target.service)}</span></td>
+        <td><a class="stack-title" href="${stackHref(target.host, target.stack)}" title="Open ${esc(target.host)}/${esc(target.stack)} stack">${esc(serviceLabel(target))}</a><span class="sub">${hostLabel(target.host)} / ${esc(target.stack)}${sharedPinNote(target)}</span></td>
         <td class="mono">${esc(target.current_display || target.current || '—')}</td>
         <td class="mono">${esc(target.latest || '—')}${latestNote(target)}</td>
         <td>${ui.pill(target.status, target.status === 'managed' ? `managed by ${target.managed_by || 'parent stack'}` : target.status)}</td>

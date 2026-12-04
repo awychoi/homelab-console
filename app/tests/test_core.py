@@ -269,6 +269,16 @@ class ReleaseTests(unittest.TestCase):
         n8n = releases.lookup("docker.n8n.io/n8nio/n8n")
         self.assertEqual(n8n.key, "n8nio/n8n")
         self.assertEqual(n8n.hub_repo, "n8nio/n8n")
+        # The runner image's OCI label points at the n8n application's GitHub
+        # releases (n8n@x.y.z), not at the runner image tags.  The catalog must
+        # keep it on Docker Hub so its newest tag (3.5.3) tracks the app.
+        runners = releases.lookup(
+            "n8nio/runners",
+            labels={"org.opencontainers.image.source": "https://github.com/n8n-io/n8n"},
+        )
+        self.assertEqual(runners.kind, "dockerhub")
+        self.assertEqual(runners.hub_repo, "n8nio/runners")
+        self.assertEqual(runners.origin, "catalog")
         self.assertEqual(releases.lookup("caddy").origin, "catalog")
         self.assertEqual(releases.lookup("gitea/gitea").origin, "auto")
 
@@ -721,6 +731,42 @@ services:
         self.assertEqual(database["actions"], [])
         redis = next(item for item in targets if item["service"] == "redis")
         self.assertEqual(redis["status"], "managed")
+
+    def test_shared_n8n_version_pin_merges_app_and_runner(self):
+        stack_dir = self.root / "stacks" / "pi4" / "n8n"
+        stack_dir.mkdir(parents=True)
+        (stack_dir / "docker-compose.yml").write_text(
+            """name: n8n
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION}
+  n8n-runner:
+    image: n8nio/runners:${N8N_VERSION}
+"""
+        )
+        (stack_dir / ".env").write_text("N8N_VERSION=3.4.1\n")
+        stack = stacks.get_stack(self.settings, "pi4", "n8n")
+        released = util.now_ts() - 3600
+        self.service.entries["n8nio/n8n"] = self._entry("n8nio/n8n", "3.5.3", published_at=released)
+        self.service.entries["n8nio/runners"] = self._entry("n8nio/runners", "3.5.3", published_at=released)
+        runtime = {
+            "containers": [
+                {"service": "n8n", "image_tag": "3.4.1", "repo_digests": [], "state": "running"},
+                {"service": "n8n-runner", "image_tag": "3.4.1", "repo_digests": [], "state": "running"},
+            ]
+        }
+        targets = updates.build_targets(stack, runtime, self.service)
+        self.assertEqual(len(targets), 1)
+        target = targets[0]
+        self.assertEqual(target["service"], "n8n")
+        self.assertEqual(target["services_affected"], ["n8n", "n8n-runner"])
+        self.assertEqual(target["mechanism"], "env")
+        self.assertEqual(target["file"], ".env")
+        self.assertEqual(target["key"], "N8N_VERSION")
+        self.assertEqual(target["current"], "3.4.1")
+        self.assertEqual(target["latest"], "3.5.3")
+        self.assertEqual(target["new_value"], "3.5.3")
+        self.assertEqual(target["actions"], ["update"])
 
     def test_redis_is_checked_outside_immich(self):
         stack_dir = self.root / "stacks" / "pi3" / "vault"

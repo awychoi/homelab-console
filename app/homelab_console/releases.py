@@ -145,6 +145,11 @@ CATALOG: dict[str, Source] = {
         hub_repo="n8nio/n8n",
         guidance="Back up the n8n database, then run one workflow end-to-end after the update.",
     ),
+    "n8nio/runners": Source(
+        key="n8nio/runners", kind="dockerhub", label="n8n runners",
+        hub_repo="n8nio/runners",
+        guidance="Keep this tag matched to n8nio/n8n; the runner refuses another release.",
+    ),
     "caddy": Source(
         key="caddy", kind="dockerhub", label="Caddy",
         hub_repo="library/caddy",

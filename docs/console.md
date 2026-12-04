@@ -567,7 +567,13 @@ snapshot repo files
 <summary>Pins, compatibility-managed images and release age</summary>
 
 - A shared env pin is updated once and covers every service that references
-  it (for example Immich's `IMMICH_VERSION` server + machine-learning pair).
+  it (for example Immich's `IMMICH_VERSION` server + machine-learning pair, or
+  n8n + its runner on `N8N_VERSION`). Those services collapse into one Updates
+  row named `service + service`, with `shared N8N_VERSION` in the subtext, so
+  the app and runner move together.
+- Update rows are **service-first**: the bold label is the service (or the
+  services sharing a pin), and the small line names the host and stack. This
+  keeps two services from the same stack from looking like a duplicate stack.
 - Compatibility-managed images are reported, never proposed as updates.
   Immich's Postgres and Redis are managed only inside an Immich stack; a
   Redis image used by any other stack is checked normally.
@@ -613,8 +619,10 @@ snapshot repo files
   marked unmanaged rather than guessed as Docker Hub.
 - Official per-architecture Docker Hub images (`arm64v8/caddy`,
   `amd64/nginx`, …) stay Docker Hub sources even though their OCI label points
-  at the upstream GitHub project. That keeps release checks on the tag list
-  that actually has the image.
+  at the upstream GitHub project. The same catalog override applies to
+  `n8nio/runners`: its OCI label points at the n8n application's GitHub
+  releases (`n8n@x.y.z`), but the image tags come from Docker Hub and must
+  match the n8n app version.
 - A service with a compose `build:` and a registry-less image (for example
   `image: unjobs:local`) is marked **built locally** and is not guessed as a
   Docker Hub image. An explicit registry (`ghcr.io/...`) still gets a normal
