@@ -1,16 +1,46 @@
 /* Background run tracking.
  *
- * Long operations (updates above all) used to own a modal that also owned the
- * SSE stream: closing the popup killed the stream, so a slow pull looked like a
- * hang and the log was gone once dismissed.  Instead every run is tracked by a
- * small status chip that stays out of the way, keeps ticking while the run is
- * alive, and raises the full log only when it is clicked.
+ * Long operations stream their log in the background. Deploys, lifecycle
+ * actions and repo queues keep a small bottom-left chip that stays out of the
+ * way and raises the full log only when clicked.
+ *
+ * Updates are deliberately quiet: an update belongs to exactly one row in the
+ * Updates table (and one pin row on the stack page), so it paints an inline
+ * spinner next to that row's action button instead of stacking a popup for
+ * every streamed line and another one when the run finishes. Clicking the
+ * spinner opens the same live console the chip would.
  */
 
 import { streamRun } from './api.js';
-import { runModal, toast } from './ui.js';
+import { modalOpen, runModal, toast } from './ui.js';
 
 const watches = new Map();
+// host/stack/service -> inline watch, queried by the row that owns the action.
+const inlineRuns = new Map();
+// Stale /api/state snapshots can still say "running" after the SSE stream has
+// already delivered its done event. Remember finished run ids for a couple of
+// minutes so such a snapshot cannot adopt the same run (and raise the same
+// popup) again.
+const finishedRuns = new Map();
+const FINISHED_TTL_MS = 2 * 60_000;
+const INLINE_OK_VISIBLE_MS = 4000;
+const INLINE_FAILED_VISIBLE_MS = 10 * 60_000;
+
+function pruneFinished() {
+  const now = Date.now();
+  for (const [runId, expiry] of finishedRuns) {
+    if (expiry <= now) finishedRuns.delete(runId);
+  }
+}
+
+function rememberFinished(runId) {
+  finishedRuns.set(runId, Date.now() + FINISHED_TTL_MS);
+}
+
+function targetKey(target) {
+  if (!target?.host || !target?.stack) return '';
+  return `${target.host}/${target.stack}/${target.service || ''}`;
+}
 
 function mmss(seconds) {
   const total = Math.max(0, Math.floor(seconds));
@@ -68,10 +98,30 @@ function createChip(watch) {
 }
 
 function raise(watch) {
-  runModal(watch.ctx, watch.runId, watch.title);
+  // The tracker owns the outcome notification for every run it watches; the
+  // console is a second SSE reader and must not toast the same finish again.
+  runModal(watch.ctx, watch.runId, watch.title, { quiet: true });
 }
 
-function dismiss(watch) {
+function notifyViews(watch) {
+  if (!watch?.ctx || modalOpen()) return;
+  // A background run must not replace a form the operator is still using.
+  if (watch.ctx.isEditing?.()) return;
+  try {
+    watch.ctx.rerender?.();
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function detachInline(watch) {
+  if (!watch.inline || !watch.target) return;
+  const key = targetKey(watch.target);
+  if (inlineRuns.get(key) === watch) inlineRuns.delete(key);
+}
+
+function dismiss(watch, { notify = true } = {}) {
+  if (!watch) return;
   if (watch.timer) clearTimeout(watch.timer);
   watch.timer = null;
   if (watch.ticker) clearInterval(watch.ticker);
@@ -80,7 +130,18 @@ function dismiss(watch) {
   watch.closeStream = null;
   watch.el?.remove();
   watch.el = null;
-  watches.delete(watch.runId);
+  watch.dismissed = true;
+  detachInline(watch);
+  if (watches.get(watch.runId) === watch) watches.delete(watch.runId);
+  // Removing a chip does not change the page; only an inline row needs repaint.
+  if (notify && watch.inline) notifyViews(watch);
+}
+
+function refreshAfterRun(watch) {
+  watch.ctx?.refreshState?.({ force: true });
+  // The monitor collects again after a run; one follow-up sample keeps a
+  // just-updated row from sitting stale for a whole poll interval.
+  setTimeout(() => watch.ctx?.refreshState?.({ force: true }), 2500);
 }
 
 function finish(watch, meta) {
@@ -90,8 +151,22 @@ function finish(watch, meta) {
   watch.closeStream = null;
   if (watch.ticker) clearInterval(watch.ticker);
   watch.ticker = null;
-  watch.status = (meta?.status || 'failed') === 'ok' ? 'ok' : meta?.status || 'failed';
-  watch.endedAt = Date.now() / 1000;
+  const reported = meta?.status || 'failed';
+  watch.status = reported === 'ok' ? 'ok' : reported;
+  watch.endedAt = Number(meta?.finished) || Date.now() / 1000;
+  rememberFinished(watch.runId);
+
+  if (watch.inline) {
+    // No toast on start or completion: the row's spinner is the whole status
+    // surface. Keep the final state inline long enough to open the console
+    // (success briefly, failure long enough to investigate).
+    notifyViews(watch);
+    refreshAfterRun(watch);
+    const delay = watch.status === 'ok' ? INLINE_OK_VISIBLE_MS : INLINE_FAILED_VISIBLE_MS;
+    watch.timer = setTimeout(() => dismiss(watch), delay);
+    return;
+  }
+
   paint(watch);
   const failed = watch.status !== 'ok';
   const detail = meta?.error ? ` — ${meta.error}` : '';
@@ -101,25 +176,27 @@ function finish(watch, meta) {
     `${watch.title}${detail}`,
     failed ? 9000 : 4200,
   );
-  watch.ctx?.refreshState?.({ force: true });
-  // A run's finally block asks the monitor for a fresh sample, but that SSH
-  // collection can finish just after this refresh. One follow-up sample keeps
-  // a just-fixed drift badge from sitting stale for a whole poll interval.
-  setTimeout(() => watch.ctx?.refreshState?.({ force: true }), 2500);
+  refreshAfterRun(watch);
   watch.timer = setTimeout(() => dismiss(watch), failed ? 30000 : 5000);
 }
 
 /**
- * Start tracking a run in the background and show its status chip.
- * options: { started, announce }
+ * Start tracking a run.
+ * options: { started, announce, inline, target: { host, stack, service } }
+ *
+ * inline runs never raise a chip or a toast; the target row owns the UI.
  */
 export function trackRun(ctx, runId, title = 'Run', options = {}) {
   if (!runId) return null;
+  pruneFinished();
+  if (finishedRuns.has(runId)) return null;
   const existing = watches.get(runId);
   if (existing) {
-    raise(existing);
+    if (!existing.inline) raise(existing);
     return existing;
   }
+  const inline = Boolean(options.inline);
+  const target = options.target || null;
   const watch = {
     ctx,
     runId,
@@ -129,15 +206,28 @@ export function trackRun(ctx, runId, title = 'Run', options = {}) {
     started: Number(options.started) || Date.now() / 1000,
     endedAt: 0,
     finished: false,
+    dismissed: false,
+    inline,
+    target,
     el: null,
     timer: null,
     ticker: null,
     closeStream: null,
   };
-  watch.el = createChip(watch);
-  root().appendChild(watch.el);
-  paint(watch);
-  watch.ticker = setInterval(() => paintClock(watch), 1000);
+  if (inline && target) {
+    const previous = inlineRuns.get(targetKey(target));
+    if (previous && previous.runId !== runId) dismiss(previous, { notify: false });
+  }
+  watches.set(runId, watch);
+  if (inline) {
+    if (target) inlineRuns.set(targetKey(target), watch);
+    notifyViews(watch);
+  } else {
+    watch.el = createChip(watch);
+    root().appendChild(watch.el);
+    paint(watch);
+    watch.ticker = setInterval(() => paintClock(watch), 1000);
+  }
   watch.closeStream = streamRun(runId, {
     onLines: (lines) => {
       for (const line of lines) {
@@ -145,7 +235,7 @@ export function trackRun(ctx, runId, title = 'Run', options = {}) {
         if (text.startsWith('>>')) watch.phase = text.replace(/^>>\s*/, '').slice(0, 52);
         if (text.startsWith('✓')) watch.phase = 'finishing';
       }
-      paint(watch);
+      if (!watch.inline) paint(watch);
     },
     onStatus: (status) => {
       if (status) watch.status = status;
@@ -153,33 +243,72 @@ export function trackRun(ctx, runId, title = 'Run', options = {}) {
     onDone: (meta) => finish(watch, meta),
     onError: () => {
       // The run may still be alive; say the log dropped instead of pretending
-      // the chip is still receiving. The clock keeps ticking either way.
+      // the tracker is still receiving. The inline spinner waits for the state
+      // poll to reconcile; a chip keeps its clock ticking either way.
       if (watch.status === 'running') {
         watch.phase = 'log stream dropped';
-        paint(watch);
+        if (!watch.inline) paint(watch);
       }
     },
   });
-  if (options.announce !== false) {
+  if (!inline && options.announce !== false) {
     toast('Running in the background', 'ok', `${watch.title} — follow the chip to see the live log.`, 4200);
   }
   return watch;
 }
 
+/** The newest run for one update target, if any. Used to paint row controls. */
+export function runForTarget(ctx, host, stack, service) {
+  const key = `${host}/${stack}/${service || ''}`;
+  const local = inlineRuns.get(key);
+  if (local && !local.dismissed) {
+    return { runId: local.runId, title: local.title, status: local.status, inline: true };
+  }
+  // Runs adopted from another tab (or started by the auto-update sweeper) are
+  // only known from the console's run list until syncRuns() picks them up.
+  const run = (ctx?.state?.runs || []).find((item) =>
+    item?.status === 'running'
+    && !finishedRuns.has(item.id)
+    && item.kind === 'update'
+    && item.host === host
+    && (item.svc || item.stack) === stack
+    && item.service === service);
+  if (!run) return null;
+  return { runId: run.id, title: run.title || `${host}/${stack} update`, status: run.status, inline: true };
+}
+
+/** Open a run's live console. Used by the inline spinner and failed marker. */
+export function openRunLog(ctx, runId, title = 'Update') {
+  runModal(ctx, runId, title, { quiet: true });
+}
+
 /**
- * Reconcile chips with the run list the console reports.
- * Adopts runs that started elsewhere (another tab, or before a page reload) and
- * retires chips whose run finished while its stream was unavailable.
+ * Reconcile chips and inline rows with the run list the console reports.
+ * Adopts runs started elsewhere (another tab, an auto-update, or before a page
+ * reload) and retires rows whose run finished while its stream was unavailable.
  */
 export function syncRuns(ctx, runs = []) {
-  for (const run of runs) {
-    if (!run?.id || run.status !== 'running' || watches.has(run.id)) continue;
+  pruneFinished();
+  const rows = Array.isArray(runs) ? runs : [];
+  for (const run of rows) {
+    if (!run?.id) continue;
+    if (run.status !== 'running') {
+      const watch = watches.get(run.id);
+      if (watch && watch.status === 'running') finish(watch, run);
+      continue;
+    }
+    if (watches.has(run.id) || finishedRuns.has(run.id)) continue;
+    const inline = run.kind === 'update';
+    const target = inline && run.service
+      ? { host: run.host, stack: run.svc || run.stack, service: run.service }
+      : null;
+    if (inline && !target) continue; // old run with no target: nothing to paint
     const title = run.title || [run.host, run.svc].filter(Boolean).join('/') || run.kind || 'Run';
-    trackRun(ctx, run.id, title, { started: run.started, announce: false });
-  }
-  for (const watch of [...watches.values()]) {
-    if (watch.status !== 'running') continue;
-    const match = runs.find((run) => run?.id === watch.runId);
-    if (match && match.status && match.status !== 'running') finish(watch, match);
+    trackRun(ctx, run.id, title, {
+      started: run.started,
+      announce: false,
+      inline,
+      target,
+    });
   }
 }

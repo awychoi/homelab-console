@@ -1157,6 +1157,14 @@ textarea.code {
 .toast .toast-close:hover { background: var(--hover-strong); color: var(--text); }
 .toast .toast-close svg { width: 12px; height: 12px; margin: 0; }
 
+/* Inline update run marker. It belongs to one table row, so it never leaves
+   that row or raises a popup; the spinner is the live-log button. */
+.run-inline { color: var(--accent-strong); border-color: var(--border-ok); }
+.run-inline:hover { color: var(--accent-strong); border-color: var(--accent); background: var(--hover); }
+.run-inline .spinner { border-color: var(--border-ok); border-top-color: var(--accent-strong); }
+.run-inline.failed { color: var(--red); border-color: var(--border-bad); background: var(--red-dim); }
+.run-inline.done { color: var(--accent-strong); border-color: var(--border-ok); }
+
 /* ------------------------------------------------- background run chips */
 /* Deliberately quiet: bottom-left, out of the toast lane, no dialog.  The
    ticking clock and the pulsing dot are the "still alive" signal for a run

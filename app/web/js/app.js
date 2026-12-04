@@ -178,6 +178,7 @@ const ctx = {
   checkUpdates: () => showCheckUpdates(ctx),
   newStack: () => showNewStack(ctx),
   rerender: () => renderCurrent(),
+  isEditing,
   showError: (error, fallback = 'Something went wrong') => {
     ui.toast(fallback, 'err', ui.errorText(error));
   },

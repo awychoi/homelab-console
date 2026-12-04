@@ -38,6 +38,7 @@ class Run:
     host: str
     svc: str
     title: str
+    service: str = ""
     status: str = "running"
     started: int = field(default_factory=util.now_ts)
     finished: int = 0
@@ -83,6 +84,7 @@ class Run:
                 "kind": self.kind,
                 "host": self.host,
                 "svc": self.svc,
+                "service": self.service,
                 "title": self.title,
                 "status": self.status,
                 "started": self.started,
@@ -245,6 +247,7 @@ class TaskManager:
         *,
         host: str = "",
         svc: str = "",
+        service: str = "",
         title: str = "",
         idle_for: tuple[str, str] | None = None,
     ) -> Run:
@@ -256,7 +259,10 @@ class TaskManager:
             log_path.chmod(0o600)
         except OSError:
             pass
-        run = Run(id=run_id, kind=kind, host=host, svc=svc, title=title or kind, log_path=log_path)
+        run = Run(
+            id=run_id, kind=kind, host=host, svc=svc, service=service,
+            title=title or kind, log_path=log_path,
+        )
         with self._lock:
             if idle_for:
                 active = self._active_locked(*idle_for)
@@ -475,7 +481,7 @@ class TaskManager:
             return result
 
         run = self.start(
-            "update", work, host=host_alias, svc=stack_name,
+            "update", work, host=host_alias, svc=stack_name, service=service,
             title=f"update {host_alias}/{stack_name}",
             idle_for=(host_alias, stack_name),
         )

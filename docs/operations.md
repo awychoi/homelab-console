@@ -246,12 +246,17 @@ snapshot repo files
   elapsed time every 20 seconds while Docker is quiet, so a multi-minute image
   pull is visibly progressing instead of looking hung. The log is never
   buffered to the end of the command.
-- **Runs start in the background, not in a popup.** Starting an update (or any
-  other run) shows a small status chip in the bottom-left corner: a pulsing
+- **Runs start in the background, not in a popup.** Deploys, lifecycle actions
+  and repo queues show a small status chip in the bottom-left corner: a pulsing
   dot, the current step and a clock that ticks every second even between log
   lines. Click the chip to raise the full live log; closing it only closes the
   window, and the chip keeps tracking and reports the outcome. Running work is
   also listed in Activity.
+- **An update stays on its row.** Instead of a chip, the target's action button
+  gets an inline spinner while the update runs; the button is disabled and
+  clicking the spinner opens the live console. Start and completion toast
+  notifications are suppressed, so streaming output cannot stack popups. A
+  failed run leaves a clickable alert marker on the row.
 
 - **Pins & releases** on the stack page shows the repo pin, running image and
   latest candidate. Docker Hub candidates are matched to the host's CPU

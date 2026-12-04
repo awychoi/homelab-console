@@ -986,6 +986,43 @@ class BackupPlanTests(unittest.TestCase):
         self.assertEqual(rows[0]["created"], 1793080872)
 
 
+class RunMetadataTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.settings = type("Settings", (), {"runs_dir": Path(self.tmp.name)})()
+        self.store = unittest.mock.MagicMock()
+        self.monitor = type("Monitor", (), {
+            "request_refresh": lambda _self: None,
+        })()
+        self.manager = TaskManager(self.settings, self.store, unittest.mock.MagicMock(), self.monitor)
+
+    def test_update_run_exposes_the_target_service(self):
+        run = Run(
+            id="run-1", kind="update", host="pi3", svc="demo", service="web",
+            title="update pi3/demo",
+        )
+        public = run.public()
+        self.assertEqual(public["svc"], "demo")
+        self.assertEqual(public["service"], "web")
+        self.assertEqual(public["host"], "pi3")
+        self.assertEqual(public["kind"], "update")
+
+    def test_start_records_the_service_in_the_run_list(self):
+        run = self.manager.start(
+            "update", lambda _run: {"ok": True},
+            host="pi3", svc="demo", service="web", title="update pi3/demo",
+        )
+        deadline = time.time() + 2
+        while run.status == "running" and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(run.status, "ok")
+        self.assertEqual(run.service, "web")
+        row = next(item for item in self.manager.list(5) if item["id"] == run.id)
+        self.assertEqual(row["service"], "web")
+        self.assertEqual(row["svc"], "demo")
+
+
 class BulkQueueTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

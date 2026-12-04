@@ -443,7 +443,7 @@ export function confirmDialog({
 }
 
 /* ------------------------------------------------------------------- runs */
-export function runModal(ctx, runId, title = 'Run') {
+export function runModal(ctx, runId, title = 'Run', options = {}) {
   const ref = openModal({
     title,
     subtitle: 'Streaming live from the console server',
@@ -517,8 +517,12 @@ export function runModal(ctx, runId, title = 'Run') {
       if (meta.result && Object.keys(meta.result).length) {
         resultElement.innerHTML = `<details><summary class="muted tiny plain-summary">run details</summary><pre class="log mt-1">${esc(JSON.stringify(meta.result, null, 2))}</pre></details>`;
       }
-      if (meta.status === 'ok') toast('Run complete', 'ok', title);
-      else toast('Run failed', 'err', meta.error || title);
+      // The modal already shows the outcome; a toast here duplicates the
+      // background chip (or the inline row) that owns the run's status.
+      if (!options.quiet) {
+        if (meta.status === 'ok') toast('Run complete', 'ok', title);
+        else toast('Run failed', 'err', meta.error || title);
+      }
       ctx.refreshState({ force: true });
     },
     onError: (error) => {

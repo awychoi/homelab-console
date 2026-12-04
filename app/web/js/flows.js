@@ -549,7 +549,11 @@ export async function showUpdate(ctx, target, preferredAction = null) {
         review_hash: target.review_hashes?.[select.value] || '',
       });
       ref.close();
-      trackRun(ctx, result.run_id, `${target.host}/${target.stack} update`);
+      trackRun(ctx, result.run_id, `${target.host}/${target.stack} update`, {
+        inline: true,
+        target: { host: target.host, stack: target.stack, service: target.service },
+        started: result.run?.started,
+      });
     } catch (error) {
       restore();
       if (error instanceof ApiError && error.status === 428) {

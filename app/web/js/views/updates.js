@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { pageHead, statTile, stateBanner, safetyBadge, stackHref, hostLabel } from './common.js';
 import { showUpdate, showBulkUpdate } from '../flows.js';
+import { openRunLog, runForTarget } from '../runwatch.js';
 
 const { esc, icon } = ui;
 
@@ -30,15 +31,39 @@ function policySelect(ctx, target) {
   </select>`;
 }
 
-function actionButtons(target) {
+// A run belongs to this row, so its status sits here instead of in a global
+// popup. The spinner is the only "update in progress" signal; clicking it
+// opens the live console, and a finished failure stays visible long enough to
+// click through to the log.
+function inlineRunControl(run) {
+  if (!run) return '';
+  const running = run.status === 'running';
+  const failed = !running && run.status !== 'ok';
+  const tone = running ? '' : failed ? 'failed' : 'done';
+  const label = running
+    ? `${run.title} is running — open the live console`
+    : failed
+      ? `${run.title} failed — open the console log`
+      : `${run.title} finished — open the console log`;
+  const glyph = running
+    ? '<span class="spinner sm" aria-hidden="true"></span>'
+    : ui.icon(failed ? 'alert' : 'check', 12);
+  return `<button class="btn ghost icon sm run-inline ${tone}" type="button" data-run-log="${esc(run.runId)}" data-run-title="${esc(run.title)}" title="${esc(label)}" aria-label="${esc(label)}">${glyph}</button>`;
+}
+
+function actionButtons(ctx, target) {
   const actions = target.actions || [];
   if (!actions.length) return '';
   const primary = actions[0];
   const label = (target.action_labels || {})[primary] || primary;
   const extra = actions.slice(1);
+  const run = runForTarget(ctx, target.host, target.stack, target.service);
+  const busy = run?.status === 'running';
+  const busyTitle = busy ? 'This update is already running — open the spinner to follow it.' : '';
   return `<div class="btn-group">
-    <button class="btn ${primary === 'update' ? 'primary' : ''} sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(primary)}">${esc(label)}</button>
-    ${extra.map((action) => `<button class="btn ghost sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(action)}">${esc((target.action_labels || {})[action] || action)}</button>`).join('')}
+    ${inlineRunControl(run)}
+    <button class="btn ${primary === 'update' ? 'primary' : ''} sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(primary)}"${busy ? ' disabled' : ''}${busyTitle ? ` title="${esc(busyTitle)}"` : ''}>${esc(label)}</button>
+    ${extra.map((action) => `<button class="btn ghost sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(action)}"${busy ? ' disabled' : ''}${busyTitle ? ` title="${esc(busyTitle)}"` : ''}>${esc((target.action_labels || {})[action] || action)}</button>`).join('')}
   </div>`;
 }
 
@@ -57,7 +82,7 @@ function rowHtml(ctx, target) {
     <td>${esc(sourceLabel)}${target.error ? `<span class="sub text-warn">${esc(target.error.slice(0, 80))}</span>` : ''}</td>
     <td>${safetyBadge(target.safety?.level)}</td>
     <td>${policySelect(ctx, target)}${policy?.last_applied_version ? `<span class="sub">last ${esc(policy.last_applied_version)}</span>` : ''}</td>
-    <td class="actions">${actionButtons(target)}</td>
+    <td class="actions">${actionButtons(ctx, target)}</td>
   </tr>`;
 }
 
@@ -217,6 +242,11 @@ export default {
           return;
         }
         showUpdate(ctx, target, button.dataset.actionName);
+      });
+    });
+    root.querySelectorAll('[data-run-log]').forEach((button) => {
+      button.addEventListener('click', () => {
+        openRunLog(ctx, button.dataset.runLog, button.dataset.runTitle || 'Update');
       });
     });
   },

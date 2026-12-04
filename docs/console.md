@@ -556,6 +556,10 @@ snapshot repo files
   queue is serial: the next update starts only after the previous run has
   passed its health checks. Critical stacks are excluded and must be applied
   individually; the queue stops at the first failure and skips the rest.
+- While a single update runs, its row carries a spinner beside the disabled
+  action button. Click the spinner to review the live console; there is no
+  background chip or completion toast for update runs. A failed run leaves an
+  alert marker on the row so the log is one click away.
 - **Data volumes are never backed up automatically.** The UI states what to
   snapshot; compose files are what roll back automatically.
 
@@ -652,10 +656,15 @@ snapshot repo files
 
 - Health transitions, release detections, deploys, updates, rollback and
   commits are recorded. Every run has a full log.
-- A running operation is tracked by a background status chip rather than a
-  modal. The chip keeps the elapsed time live and raises the full log when
-  clicked; runs started elsewhere (another tab, an automatic update, or before
-  a page reload) are picked up from the console's run list.
+- Deploys, lifecycle actions and repo queues are tracked by a background
+  status chip rather than a modal. The chip keeps the elapsed time live and
+  raises the full log when clicked; runs started elsewhere (another tab or
+  before a page reload) are picked up from the console's run list.
+- An update run stays on its own row instead of raising a global chip. While
+  it runs, a spinner sits next to that target's action button (the button is
+  disabled) and clicking the spinner opens the live console. There is no start
+  or completion toast, so a long streaming update cannot stack popups; a
+  failure leaves a clickable alert marker inline with its log.
 - The workspace repository panel shows branch, last commit and dirty files under
   `stacks/` + `scripts/hosts.json`.
 - **Commit changes** writes a local git commit of exactly those paths. It never
@@ -906,10 +915,12 @@ The SPA is deliberately small, so shared primitives carry the consistency:
 - `web/js/ui.js` owns icons, toasts, modals, run streaming, formatting and the
   `plural()` helper. Add a new icon to `ICONS` rather than reaching for an
   external set.
-- `web/js/runwatch.js` owns the background run chips. It keeps its own SSE
-  stream per tracked run, so a run stays visible while no log window is open;
-  opening the log attaches a second stream and closing it does not disturb the
-  chip.
+- `web/js/runwatch.js` owns background run tracking. Non-update runs get the
+  bottom-left chip; update runs register against their host/stack/service and
+  render the inline `.run-inline` spinner on the owning row instead. Both paths
+  keep their own SSE stream, so a run stays visible while no log window is
+  open; opening the log attaches a second stream and closing it does not
+  disturb the tracker.
 - `web/js/views/common.js` owns `pageHead`, `statTile`, empty states, status
   pills and the resource thresholds (`memTone`, `diskTone`, `loadTone`). Use
   those helpers; do not duplicate thresholds or inline severity colours.

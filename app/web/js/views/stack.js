@@ -3,6 +3,7 @@ import { pageHead, stateBanner, runtimePill, syncPill, safetyBadge, containerSta
 import { showDeploy, showLifecycle, showUpdate, showRollback, showRotateSecret, renderPlan } from '../flows.js';
 import { filterNoticeHtml } from '../notices.js';
 import { openHostTerminal } from '../terminal.js';
+import { openRunLog, runForTarget } from '../runwatch.js';
 
 const { esc, icon } = ui;
 
@@ -48,11 +49,24 @@ function setSelectedFile(ctx, host, name, path) {
   ctx.uiState.stackFiles[keyOf(host, name)] = path;
 }
 
-function targetAction(target) {
+function targetAction(ctx, host, name, target) {
   if (!target.actions?.length) return '';
   const shortLabels = { update: 'Update', 'pin-latest': 'Pin latest', 'pin-digest': 'Pin digest' };
   const action = target.actions[0];
-  return `<button class="btn ghost sm" data-update-target="${esc(target.service)}">${icon('updates', 12)} ${esc(shortLabels[action] || action)}</button>`;
+  const run = runForTarget(ctx, host, name, target.service);
+  const running = run?.status === 'running';
+  const failed = Boolean(run) && !running && run.status !== 'ok';
+  const label = running
+    ? `${run.title} is running — open the live console`
+    : failed
+      ? `${run.title} failed — open the console log`
+      : run
+        ? `${run.title} finished — open the console log`
+        : '';
+  const control = run
+    ? `<button class="btn ghost icon sm run-inline ${running ? '' : failed ? 'failed' : 'done'}" type="button" data-run-log="${esc(run.runId)}" data-run-title="${esc(run.title)}" title="${esc(label)}" aria-label="${esc(label)}">${running ? '<span class="spinner sm" aria-hidden="true"></span>' : icon(failed ? 'alert' : 'check', 12)}</button>`
+    : '';
+  return `<div class="btn-group">${control}<button class="btn ghost sm" data-update-target="${esc(target.service)}"${running ? ' disabled' : ''}${running ? ` title="${esc(label)}"` : ''}>${icon('updates', 12)} ${esc(shortLabels[action] || action)}</button></div>`;
 }
 
 function pinsTable(ctx, host, name, detail) {
@@ -65,7 +79,7 @@ function pinsTable(ctx, host, name, detail) {
       <td class="mono">${esc(target.current_display === '(no tag)' ? '—' : target.current_display || '—')}${target.drift ? `<span class="sub text-warn">running ${esc(target.running_tag)}</span>` : ''}</td>
       <td class="mono">${target.latest ? `<a href="${esc(target.url || '#')}" target="_blank" rel="noopener">${esc(target.latest)}</a>` : '<span class="dim">—</span>'}${target.latest_published ? `<span class="sub" title="${esc(ui.dateTime(target.latest_published))}">released ${esc(ui.ago(target.latest_published))}</span>` : ''}${target.platform_limited && target.upstream_latest && target.latest !== target.upstream_latest ? `<span class="sub text-warn">${esc(target.upstream_latest)} has no ${esc(target.platform || '')} build</span>` : ''}</td>
       <td>${ui.pill(target.status, target.status === 'update-available' ? 'update' : target.status)}<span class="sub">${safetyBadge(target.safety?.level)}</span></td>
-      <td class="actions">${targetAction(target)}</td>
+      <td class="actions">${targetAction(ctx, host, name, target)}</td>
     </tr>`).join('')}</tbody>
   </table></div>`;
 }
@@ -726,6 +740,11 @@ export default {
           const target = (detail?.targets || []).find((item) => item.service === button.dataset.updateTarget);
           if (target) showUpdate(ctx, target);
           else ui.toast('Target changed', 'warn', 'Refresh the stack before updating.');
+        });
+      });
+      page.querySelectorAll('[data-run-log]').forEach((button) => {
+        button.addEventListener('click', () => {
+          openRunLog(ctx, button.dataset.runLog, button.dataset.runTitle || 'Update');
         });
       });
       page.querySelectorAll('[data-go-updates]').forEach((button) => {
