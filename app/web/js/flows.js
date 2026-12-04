@@ -218,6 +218,108 @@ export async function showLifecycle(ctx, host, name, action) {
   }
 }
 
+/* ----------------------------------------------------------------- reclaim */
+export async function showReclaim(ctx, host) {
+  const storage = host?.data?.storage || {};
+  const images = storage.unused_images || [];
+  const buildCache = Number(storage.build_cache?.reclaimable) || 0;
+  const stopped = Number(storage.containers?.reclaimable) || 0;
+  const unusedVolumes = storage.unused_volumes || [];
+  const reclaimable = Number(storage.reclaimable) || 0;
+  if (!images.length && !buildCache && !stopped) {
+    toast('Nothing to reclaim', 'ok', `${host?.alias || 'This host'} has no unused images, build cache or stopped containers.`);
+    return;
+  }
+  const imageRows = images.map((image) => {
+    const name = image.repo ? `${image.repo}:${image.tag || 'latest'}` : `(dangling ${ui.shortSha(image.id, 12)})`;
+    return `<label class="check reclaim-item">
+      <input type="checkbox" data-image="${esc(image.id)}" data-size="${Number(image.size) || 0}" checked>
+      <span class="reclaim-name"><strong>${esc(name)}</strong>
+        <span class="reclaim-meta">${esc(ui.bytes(image.size))}${image.created ? ` · ${esc(image.created)}` : ''}</span></span>
+    </label>`;
+  }).join('');
+  const options = [
+    buildCache
+      ? `<label class="check"><input type="checkbox" data-option="build_cache" data-size="${buildCache}">
+          <span><strong>Build cache</strong> <span class="reclaim-meta">${esc(ui.bytes(buildCache))}</span></span></label>`
+      : '',
+    stopped
+      ? `<label class="check"><input type="checkbox" data-option="stopped_containers" data-size="${stopped}">
+          <span><strong>Stopped containers</strong> <span class="reclaim-meta">${esc(ui.bytes(stopped))}</span></span></label>`
+      : '',
+  ].join('');
+  const ref = openModal({
+    title: `Reclaim space on ${host.alias}`,
+    subtitle: `${ui.bytes(reclaimable)} reclaimable · nothing running is touched`,
+    className: 'wide',
+    body: `<div class="reclaim-summary">
+        <div><div class="reclaim-total" id="reclaim-total">${esc(ui.bytes(0))}</div><div class="muted tiny">selected</div></div>
+        <div class="reclaim-facts">
+          <span>${ui.bytes(storage.total_size)} in Docker</span>
+          <span>${images.length} unused image${images.length === 1 ? '' : 's'}</span>
+          ${unusedVolumes.length ? `<span>${unusedVolumes.length} unused volume${unusedVolumes.length === 1 ? '' : 's'} (kept)</span>` : ''}
+        </div>
+      </div>
+      ${options ? `<div class="reclaim-options">${options}</div>` : ''}
+      <div class="reclaim-group">
+        <div class="reclaim-head">
+          <span class="mini-label">Unused images</span>
+          ${images.length ? '<button class="btn ghost sm" type="button" data-toggle>Deselect all</button>' : ''}
+        </div>
+        <div class="reclaim-list">${imageRows || '<div class="muted tiny">No unused images.</div>'}</div>
+      </div>
+      ${unusedVolumes.length ? `<div class="hint mt-2">Unused volumes are left alone: they can hold data a removed stack would still want. Remove one by name with <span class="mono">docker volume rm</span> if you are sure.</div>` : ''}
+      <div class="hint mt-2">Removing an image only deletes the local copy; the next deploy or update pulls it again. Running containers are never stopped, and images in use are skipped.</div>`,
+    footer: `<span class="note">Runs over SSH and streams its log to the run chip.</span><div class="spacer"></div>
+      <button class="btn ghost" data-cancel>Cancel</button>
+      <button class="btn danger" data-confirm disabled>${icon('trash', 12)} Reclaim</button>`,
+  });
+  const boxes = () => [...ref.body.querySelectorAll('input[data-image], input[data-option]')];
+  const confirmButton = ref.footer.querySelector('[data-confirm]');
+  const totalElement = ref.body.querySelector('#reclaim-total');
+  const toggle = ref.body.querySelector('[data-toggle]');
+  const readout = () => {
+    const selected = boxes().filter((box) => box.checked);
+    const bytes = selected.reduce((sum, box) => sum + (Number(box.dataset.size) || 0), 0);
+    totalElement.textContent = ui.bytes(bytes);
+    confirmButton.disabled = selected.length === 0;
+    confirmButton.innerHTML = `${icon('trash', 12)} Reclaim${selected.length ? ` · ${ui.bytes(bytes)}` : ''}`;
+    if (toggle) {
+      const imageBoxes = boxes().filter((box) => box.dataset.image);
+      const allOn = imageBoxes.length > 0 && imageBoxes.every((box) => box.checked);
+      toggle.textContent = allOn ? 'Deselect all' : 'Select all';
+    }
+    return { selected };
+  };
+  ref.body.addEventListener('change', readout);
+  toggle?.addEventListener('click', () => {
+    const imageBoxes = boxes().filter((box) => box.dataset.image);
+    const allOn = imageBoxes.length > 0 && imageBoxes.every((box) => box.checked);
+    imageBoxes.forEach((box) => { box.checked = !allOn; });
+    readout();
+  });
+  ref.footer.querySelector('[data-cancel]').addEventListener('click', () => ref.close());
+  confirmButton.addEventListener('click', async (event) => {
+    const { selected } = readout();
+    if (!selected.length) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const result = await api.post(`/api/hosts/${encodeURIComponent(host.alias)}/reclaim`, {
+        images: selected.filter((box) => box.dataset.image).map((box) => box.dataset.image),
+        build_cache: Boolean(selected.find((box) => box.dataset.option === 'build_cache')),
+        stopped_containers: Boolean(selected.find((box) => box.dataset.option === 'stopped_containers')),
+      });
+      ref.close();
+      trackRun(ctx, result.run_id, `reclaim space on ${host.alias}`);
+    } catch (error) {
+      button.disabled = false;
+      toast('Could not start reclaim', 'err', ui.errorText(error));
+    }
+  });
+  readout();
+}
+
 export async function showRollback(ctx, host, name, snapshotId) {
   const confirmed = await confirmDialog({
     title: `Roll back ${host}/${name}`,

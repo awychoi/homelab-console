@@ -3,7 +3,7 @@ import {
   pageHead, statTile, emptyState, stateBanner, runtimePill, syncPill, updateBadge,
   tempTone, memTone, diskTone, loadTone, toneClass, bar, throttleChips, tailscaleChip, stackHref, containerStatePill,
 } from './common.js';
-import { showEditHost, showRemoveHost } from '../flows.js';
+import { showEditHost, showRemoveHost, showReclaim } from '../flows.js';
 
 const { esc, icon } = ui;
 
@@ -36,6 +36,14 @@ export default {
 
     const throttleFlags = [...(throttle.now || []).map((flag) => ({ flag, now: true })), ...(throttle.since_boot || []).map((flag) => ({ flag, now: false }))];
     const uptimePoints = host.history_points || [];
+    const storage = data.storage || {};
+    const storageImages = storage.images || {};
+    const unusedImages = storage.unused_images || [];
+    const reclaimable = Number(summary.storage_reclaimable) || 0;
+    const buildCacheBytes = Number(storage.build_cache?.reclaimable) || 0;
+    const stoppedBytes = Number(storage.containers?.reclaimable) || 0;
+    const unusedVolumes = storage.unused_volumes || [];
+    const topUnused = unusedImages.slice(0, 8);
 
     return `
       ${pageHead({
@@ -145,6 +153,41 @@ export default {
             <div class="kv-row"><div class="kv-key">Key</div><div class="kv-val mono tiny">${esc(host.key || 'agent / ~/.ssh/config')}</div></div>
           </div></div>
         </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head">
+          <div class="section-title">Docker storage</div>
+          <div class="section-sub">${storage.supported === false ? 'Docker not reported by this host' : reclaimable ? `${ui.bytes(reclaimable)} reclaimable` : 'nothing to reclaim'}</div>
+          <div class="right"><button class="btn danger sm" data-action="reclaim" ${reclaimable || stoppedBytes || buildCacheBytes ? '' : 'disabled'}>${icon('trash', 12)} Reclaim space</button></div>
+        </div>
+        ${storage.supported === false
+          ? `<div class="card"><div class="card-body"><div class="info-box">${icon('info')}<div>This host did not answer <span class="mono">docker system df</span>, so the console cannot report image sizes. The host is still monitored normally.</div></div></div></div>`
+          : `<div class="grid cols-2">
+          <div class="card">
+            <div class="card-head"><div class="card-title">Reclaimable</div><div class="card-sub">docker system df</div></div>
+            <div class="card-body"><div class="kv">
+              <div class="kv-row"><div class="kv-key">Docker total</div><div class="kv-val mono">${ui.bytes(storage.total_size)}</div></div>
+              <div class="kv-row"><div class="kv-key">Images</div><div class="kv-val">${esc(storageImages.active ?? 0)} in use of ${esc(storageImages.count ?? 0)} · <span class="text-warn mono">${ui.bytes(storageImages.reclaimable)}</span> reclaimable</div></div>
+              <div class="kv-row"><div class="kv-key">Build cache</div><div class="kv-val">${buildCacheBytes ? `<span class="text-warn mono">${ui.bytes(buildCacheBytes)}</span>` : '<span class="muted">empty</span>'}</div></div>
+              <div class="kv-row"><div class="kv-key">Containers</div><div class="kv-val">${stoppedBytes ? `<span class="text-warn mono">${ui.bytes(stoppedBytes)}</span> stopped` : '<span class="muted">all running</span>'}</div></div>
+              <div class="kv-row"><div class="kv-key">Volumes</div><div class="kv-val">${unusedVolumes.length ? `${unusedVolumes.length} unused · kept` : '<span class="muted">all in use</span>'}</div></div>
+            </div>
+            ${unusedVolumes.length ? `<div class="storage-note">Unused volumes (${esc(unusedVolumes.map((volume) => volume.name).join(', '))}) are left alone: they can hold data a removed stack would still want.</div>` : ''}
+            <div class="storage-note">Removing unused images only deletes local copies; the next deploy pulls them again.</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">Unused images</div><div class="card-sub">${unusedImages.length} removable${unusedImages.length > topUnused.length ? ` · top ${topUnused.length} by size` : ''}</div></div>
+            <div class="table-wrap"><table class="data"><thead><tr><th>Image</th><th class="right">Size</th><th>Added</th></tr></thead>
+              <tbody>${topUnused.length ? topUnused.map((image) => `<tr>
+                <td class="mono image-text">${image.repo ? `${esc(image.repo)}:${esc(image.tag || 'latest')}` : `<span class="muted">(dangling ${esc(ui.shortSha(image.id, 12))})</span>`}</td>
+                <td class="num">${esc(ui.bytes(image.size))}</td>
+                <td class="muted">${esc(image.created || '—')}</td>
+              </tr>`).join('') : '<tr><td colspan="3" class="table-empty">No unused images — Docker storage is already tidy.</td></tr>'}</tbody>
+            </table></div>
+            ${unusedImages.length > topUnused.length ? `<div class="card-body"><div class="storage-note">${unusedImages.length - topUnused.length} more shown in the Reclaim dialog.</div></div>` : ''}
+          </div>
+        </div>`}
       </div>`;
   },
 
@@ -167,6 +210,7 @@ export default {
       }
     });
     root.querySelector('[data-action="edit-host"]')?.addEventListener('click', () => showEditHost(ctx, host));
+    root.querySelector('[data-action="reclaim"]')?.addEventListener('click', () => showReclaim(ctx, host));
     root.querySelector('[data-action="remove-host"]')?.addEventListener('click', () => showRemoveHost(ctx, host));
     root.querySelector('[data-action="copy-ssh"]')?.addEventListener('click', () => ui.copyText(`ssh ${alias}`));
     root.querySelectorAll('[data-stack]').forEach((row) => {

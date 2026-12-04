@@ -21,6 +21,12 @@ function hostCard(host) {
   });
   const updateCount = summary.updates || 0;
   const badCount = summary.containers_bad || 0;
+  const reclaimable = Number(summary.storage_reclaimable) || 0;
+  // Below 500 MB the chip is noise next to the update and throttle chips; the
+  // host page always shows the exact figure.
+  const reclaimChip = reclaimable >= 500 * 1024 * 1024
+    ? `<a class="chip warn" href="${hostHref(host.alias)}" title="Unused images, build cache and stopped containers">${icon('layers', 11)} ${ui.bytes(reclaimable)} reclaimable</a>`
+    : '';
   return `<div class="card host-card ${offline ? 'offline' : ''}">
     <div class="host-top">
       <div class="status-dot ${offline ? 'bad' : host.status === 'degraded' ? 'warn' : 'ok'}"></div>
@@ -54,6 +60,7 @@ function hostCard(host) {
           ${summary.reboot_required ? '<span class="chip warn">reboot required</span>' : ''}
           ${badCount ? `<span class="chip bad">${badCount} bad container${badCount === 1 ? '' : 's'}</span>` : ''}
           ${updateCount ? `<a class="chip warn" href="#/updates">${icon('updates', 11)} ${updateCount} update${updateCount === 1 ? '' : 's'}</a>` : ''}
+          ${reclaimChip}
           ${tailscaleChip(summary)}
         </div>
         <span class="host-collected tiny dim mono">${esc(ui.ago(host.collected_at))}</span>
@@ -155,12 +162,16 @@ export default {
     const attentionList = attentionItems(ctx);
     const containerWord = summary.containers_running === 1 ? 'container' : 'containers';
     const updateWord = summary.updates_available === 1 ? 'update' : 'updates';
+    const reclaimTotal = hosts.reduce((sum, host) => sum + (Number(host.summary?.storage_reclaimable) || 0), 0);
+    const reclaimPart = reclaimTotal >= 1024 ** 3
+      ? `<span class="dot">·</span><strong>${ui.bytes(reclaimTotal)}</strong> reclaimable`
+      : '';
     const actions = `
       <a class="btn ghost sm" href="#/services">${icon('services', 12)} Stacks</a>`;
     return `
       ${pageHead({
         title: 'Fleet',
-        subtitle: `<strong>${summary.hosts_online}/${summary.hosts_total}</strong> nodes online<span class="dot">·</span><strong>${summary.containers_running}</strong> ${containerWord} running<span class="dot">·</span><strong>${summary.updates_available || 0}</strong> ${updateWord} available`,
+        subtitle: `<strong>${summary.hosts_online}/${summary.hosts_total}</strong> nodes online<span class="dot">·</span><strong>${summary.containers_running}</strong> ${containerWord} running<span class="dot">·</span><strong>${summary.updates_available || 0}</strong> ${updateWord} available${reclaimPart}`,
         actions,
         badges: summary.hosts_offline?.length ? ui.pill('bad', `${summary.hosts_offline.length} offline`) : ui.pill('ok', 'all reachable'),
       })}

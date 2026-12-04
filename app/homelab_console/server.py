@@ -59,6 +59,20 @@ MIME = {
 
 STACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+# Image ids the collector reports ("sha256:..."); short ids are accepted too so
+# a hand-written request still works, but nothing else reaches the host shell.
+IMAGE_ID_RE = re.compile(r"^(?:sha256:)?[a-f0-9]{12,64}$")
+
+
+def _flag(value: Any) -> bool:
+    """Only an explicit truthy value turns on a destructive option.
+
+    The browser sends real booleans, but a hand-written request with
+    ``"build_cache": "false"`` must not be read as true.
+    """
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 class ApiError(Exception):
@@ -546,6 +560,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 key = None
             result = sshkeys.test_connection(host, key=key)
             return self._send_json(200, {"result": result, "ssh_config": hosts_mod.ssh_config_entry(alias)})
+        if len(rest) == 2 and rest[1] == "reclaim" and method == "POST":
+            return self._reclaim_host(alias, self._body())
         if len(rest) == 2 and rest[1] == "terminal" and method == "GET":
             host = self.app.hosts.get(alias)
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -555,6 +571,33 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             command = sshkeys.terminal_command(host, raw, key=host.key_path)
             return self._send_json(200, {"host": alias, "path": raw, "command": command})
         raise ApiError(404, "unknown host endpoint")
+
+    def _reclaim_host(self, alias: str, body: dict[str, Any]) -> None:
+        host = self.app.hosts.get(alias)
+        if host.local:
+            raise ApiError(400, "the controller has no Docker to reclaim")
+        raw_images = body.get("images") or []
+        if not isinstance(raw_images, list):
+            raise ApiError(400, "images must be a list of image ids")
+        if len(raw_images) > 200:
+            raise ApiError(400, "at most 200 images per reclaim")
+        images: list[str] = []
+        for value in raw_images:
+            image = str(value).strip()
+            if not IMAGE_ID_RE.match(image):
+                raise ApiError(400, f"invalid image id: {image[:40]}")
+            images.append(image)
+        build_cache = _flag(body.get("build_cache"))
+        stopped_containers = _flag(body.get("stopped_containers"))
+        if not images and not build_cache and not stopped_containers:
+            raise ApiError(400, "select at least one item to reclaim")
+        try:
+            run = self.app.tasks.reclaim(
+                alias, images, build_cache=build_cache, stopped_containers=stopped_containers
+            )
+        except RunError as exc:
+            raise ApiError(409, str(exc))
+        self._send_json(202, {"run_id": run.id, "run": run.public()})
 
     def _add_host(self, body: dict[str, Any]) -> None:
         alias = str(body.get("alias") or "").strip().lower()

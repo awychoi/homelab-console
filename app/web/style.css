@@ -932,6 +932,22 @@ table.data .actions { text-align: right; white-space: nowrap; }
 }
 .check input { margin-top: 2px; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
 .check strong { color: var(--text); font-weight: 550; }
+.reclaim-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.reclaim-total { font-size: 26px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.reclaim-facts { display: flex; gap: 14px; flex-wrap: wrap; color: var(--dim); font-size: 11.5px; }
+.reclaim-options { margin-top: 12px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.reclaim-group { margin-top: 8px; }
+.reclaim-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.reclaim-list {
+  max-height: 300px; overflow-y: auto; margin-top: 6px;
+  padding: 0 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--panel);
+}
+.reclaim-item { border-top: 1px solid var(--line-soft); }
+.reclaim-item:first-child { border-top: 0; }
+.reclaim-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.reclaim-name strong { font-family: var(--mono); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reclaim-meta { color: var(--dim); font-size: 11px; }
+.storage-note { color: var(--dim); font-size: 11px; margin-top: 8px; }
 .inline-form { display: flex; gap: 8px; align-items: center; }
 .inline-form input, .inline-form select { height: 34px; }
 .search {

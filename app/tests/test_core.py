@@ -23,7 +23,7 @@ APP = Path(__file__).resolve().parents[1]
 if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
 
-from homelab_console import backups, profiles, releases, sshkeys, stacks, updates, util  # noqa: E402
+from homelab_console import backups, profiles, releases, remote, sshkeys, stacks, updates, util  # noqa: E402
 from homelab_console.app_service import WARMUP_SOFT_DEADLINE_S, AppService  # noqa: E402
 from homelab_console.config import Settings, ensure_workspace, reset_settings  # noqa: E402
 from homelab_console.hosts import Host, HostError, HostStore, upsert_ssh_config, validate_user  # noqa: E402
@@ -1069,6 +1069,57 @@ class RunMetadataTests(unittest.TestCase):
         self.assertEqual(row["svc"], "demo")
 
 
+class ReclaimRunTests(unittest.TestCase):
+    """A reclaim run re-checks the selection before it deletes anything."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        settings = type("Settings", (), {"runs_dir": Path(self.tmp.name)})()
+        monitor = type("Monitor", (), {"request_refresh": lambda _self: None})()
+        self.manager = TaskManager(settings, unittest.mock.MagicMock(), unittest.mock.MagicMock(), monitor)
+        self.manager.host_store.get = lambda _alias: Host(alias="pi-a", address="192.0.2.10")
+
+    def _wait(self, run):
+        deadline = time.time() + 3
+        while run.status == "running" and time.time() < deadline:
+            time.sleep(0.01)
+        return run
+
+    def test_in_use_images_are_skipped_and_freed_space_is_reported(self):
+        before = {
+            "total_size": 10_000,
+            "reclaimable": 7_000,
+            "unused_images": [{"id": "sha256:" + "a" * 64, "size": 1_000}],
+        }
+        after = {"total_size": 6_000, "reclaimable": 3_000, "unused_images": []}
+        result = type("Result", (), {"returncode": 0, "stdout": "Deleted Images:\nuntagged: x", "stderr": ""})()
+        with unittest.mock.patch.object(remote, "fetch_storage", side_effect=[before, after]), unittest.mock.patch.object(
+            remote, "remote_shell", return_value=result
+        ) as shell:
+            run = self._wait(self.manager.reclaim("pi-a", ["sha256:" + "a" * 64, "sha256:" + "b" * 64]))
+
+        self.assertEqual(run.status, "ok", run.error)
+        self.assertEqual(run.result["freed"], 4_000)
+        self.assertEqual(run.result["images"], 1)
+        command = shell.call_args.args[1]
+        self.assertIn("sha256:" + "a" * 64, command)
+        self.assertNotIn("sha256:" + "b" * 64, command)
+        log = "\n".join(line["text"] for line in run.lines)
+        self.assertIn("skip", log)
+        self.assertIn("reclaimed", log)
+
+    def test_nothing_left_to_reclaim_fails_the_run(self):
+        before = {"total_size": 1_000, "reclaimable": 0, "unused_images": []}
+        with unittest.mock.patch.object(remote, "fetch_storage", return_value=before), unittest.mock.patch.object(
+            remote, "remote_shell"
+        ) as shell:
+            run = self._wait(self.manager.reclaim("pi-a", ["sha256:" + "c" * 64]))
+        self.assertEqual(run.status, "failed")
+        self.assertIn("nothing to reclaim", run.error)
+        shell.assert_not_called()
+
+
 class BulkQueueTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1371,6 +1422,62 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(Settings.load(root).get("theme"), "dark")
 
 
+class DockerStorageTests(unittest.TestCase):
+    RAW = {
+        "types": [
+            {"Type": "Images", "TotalCount": "35", "Active": "6", "Size": "15.49GB", "Reclaimable": "12.64GB (81%)"},
+            {"Type": "Containers", "TotalCount": "6", "Active": "6", "Size": "130MB", "Reclaimable": "0B (0%)"},
+            {"Type": "Local Volumes", "TotalCount": "3", "Active": "2", "Size": "7.632kB", "Reclaimable": "0B (0%)"},
+            {"Type": "Build Cache", "TotalCount": "0", "Active": "0", "Size": "0B", "Reclaimable": "0B"},
+        ],
+        "detail": {
+            "Images": [
+                {"Containers": "1", "ID": "sha256:aaa", "Repository": "app/one", "Tag": "1.0",
+                 "Size": "1GB", "UniqueSize": "900MB", "CreatedSince": "1 day ago"},
+                {"Containers": "0", "ID": "sha256:bbb", "Repository": "app/one", "Tag": "0.9",
+                 "Size": "2GB", "UniqueSize": "1.9GB", "CreatedSince": "2 weeks ago"},
+                {"Containers": "0", "ID": "sha256:ccc", "Repository": "<none>", "Tag": "<none>",
+                 "Size": "500MB", "CreatedSince": "3 months ago"},
+            ],
+            "Volumes": [
+                {"Name": "keep", "Size": "1MB", "Links": "1"},
+                {"Name": "stale", "Size": "2MB", "Links": "0"},
+            ],
+            "Containers": [
+                {"Names": "live", "State": "running", "Size": "1MB", "Image": "app/one:1.0"},
+                {"Names": "dead", "State": "exited", "Size": "2MB", "Image": "app/one:0.8"},
+            ],
+        },
+    }
+
+    def test_only_unreferenced_items_are_offered(self):
+        storage = remote._storage(self.RAW)
+        self.assertTrue(storage["supported"])
+        self.assertEqual(storage["images"]["count"], 35)
+        self.assertEqual(storage["images"]["active"], 6)
+        self.assertEqual(storage["reclaimable"], util.parse_size_bytes("12.64GB"))
+        # Sorted largest first, and the in-use image is never offered.
+        self.assertEqual([item["id"] for item in storage["unused_images"]], ["sha256:bbb", "sha256:ccc"])
+        self.assertFalse(storage["unused_images"][0]["in_use"])
+        self.assertTrue(storage["unused_images"][1]["dangling"])
+        self.assertEqual([item["name"] for item in storage["unused_volumes"]], ["stale"])
+        self.assertEqual([item["name"] for item in storage["stopped_containers"]], ["dead"])
+
+    def test_missing_docker_data_is_unsupported_not_an_error(self):
+        storage = remote._storage({})
+        self.assertFalse(storage["supported"])
+        self.assertEqual(storage["reclaimable"], 0)
+        self.assertEqual(storage["unused_images"], [])
+
+    def test_lowercase_keys_from_other_docker_versions_still_parse(self):
+        storage = remote._storage({
+            "types": [{"type": "images", "totalcount": "2", "active": "1", "size": "3GB", "reclaimable": "1GB"}],
+            "detail": {"images": [{"id": "sha256:ddd", "repository": "x/y", "tag": "1", "containers": "0", "size": "1GB"}]},
+        })
+        self.assertEqual(storage["images"]["count"], 2)
+        self.assertEqual(storage["unused_images"][0]["id"], "sha256:ddd")
+
+
 class UtilTests(unittest.TestCase):
     def test_duration_and_docker_time(self):
         self.assertEqual(util.human_duration(0), "0s")
@@ -1379,6 +1486,19 @@ class UtilTests(unittest.TestCase):
         ts = util.parse_docker_time("2026-09-13T04:29:53.113841037Z")
         self.assertIsNotNone(ts)
         self.assertIsNone(util.parse_docker_time("0001-01-01T00:00:00Z"))
+
+    def test_size_parsing_round_trips_docker_output(self):
+        self.assertEqual(util.parse_size_bytes("0B"), 0)
+        self.assertEqual(util.parse_size_bytes("826B"), 826)
+        self.assertEqual(util.parse_size_bytes("1MB"), 1024 ** 2)
+        self.assertEqual(util.parse_size_bytes("7.632kB"), round(7.632 * 1024))
+        # The percentage Docker appends is presentation, not a multiplier.
+        self.assertEqual(util.parse_size_bytes("12.64GB (81%)"), round(12.64 * 1024 ** 3))
+        self.assertEqual(util.parse_size_bytes("N/A"), 0)
+        self.assertEqual(util.parse_size_bytes(None), 0)
+        self.assertEqual(util.parse_size_bytes("garbage"), 0)
+        self.assertEqual(util.human_bytes(0), "0 B")
+        self.assertEqual(util.human_bytes(round(12.64 * 1024 ** 3)), "12.6 GB")
 
     def test_remote_root_traversal_is_not_accepted_by_settings(self):
         # server-level validation is covered by the API; settings.load only

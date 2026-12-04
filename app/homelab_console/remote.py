@@ -240,6 +240,35 @@ def image_metadata(ids):
         }
     return out
 
+def docker_storage():
+    """Disk use and per-item detail from ``docker system df``.
+
+    ``--format`` needs a recent Docker; on anything older the plain table still
+    yields the four totals, so the reclaimable number survives even when the
+    per-image list does not.  Both calls are cheap (well under a second here)
+    and failures degrade to an empty result instead of breaking the poll.
+    """
+    types = []
+    for line in run(["docker", "system", "df", "--format", "{{json .}}"], timeout=8).splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                types.append(json.loads(line))
+            except Exception:
+                pass
+    if not types:
+        for line in run(["docker", "system", "df"], timeout=8).splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 5:
+                types.append({"Type": parts[0], "TotalCount": parts[1], "Active": parts[2],
+                              "Size": parts[3], "Reclaimable": " ".join(parts[4:])})
+    detail = {}
+    try:
+        detail = json.loads(run(["docker", "system", "df", "-v", "--format", "{{json .}}"], timeout=10))
+    except Exception:
+        detail = {}
+    return {"types": types, "detail": detail if isinstance(detail, dict) else {}}
+
 def containers():
     ids = run(["docker", "ps", "-aq"], timeout=10).split()
     if not ids:
@@ -373,6 +402,7 @@ print(json.dumps({
     "compose_version": run(["docker", "compose", "version", "--short"], timeout=10),
     "containers": containers_rows,
     "images": images,
+    "docker_storage": docker_storage(),
     "stack_files": stack_files(),
     "listeners": listeners(),
     "failed_units": failed_units(),
@@ -381,6 +411,114 @@ print(json.dumps({
     "collected_epoch": time.time(),
 }))
 '''
+
+
+def _field(item: Any, name: str, default: Any = "") -> Any:
+    """Case-insensitive field read: Docker renames/cases these keys between releases."""
+    if not isinstance(item, dict):
+        return default
+    lowered = name.lower()
+    for key, value in item.items():
+        if str(key).lower() == lowered:
+            return default if value is None else value
+    return default
+
+
+def _count(value: Any) -> int:
+    try:
+        return max(0, int(str(value).strip()))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _storage(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize ``docker system df`` into byte counts plus what is unused.
+
+    ``reclaimable`` mirrors what ``docker system prune -a`` would free: the sum
+    of the four per-type reclaimable figures Docker reports.  Items only carry
+    images/volumes/containers that no container references, because those are
+    the only ones ``docker rmi`` may remove without touching a running stack.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    types: dict[str, dict[str, int]] = {}
+    for row in raw.get("types") or []:
+        name = str(_field(row, "type")).strip().lower()
+        if not name:
+            continue
+        types[name] = {
+            "count": _count(_field(row, "totalcount")),
+            "active": _count(_field(row, "active")),
+            "size": util.parse_size_bytes(_field(row, "size")),
+            "reclaimable": util.parse_size_bytes(_field(row, "reclaimable")),
+        }
+
+    def bucket(name: str) -> dict[str, int]:
+        return types.get(name) or {"count": 0, "active": 0, "size": 0, "reclaimable": 0}
+
+    detail = raw.get("detail") or {}
+    images = []
+    for item in _field(detail, "images", []) or []:
+        repo = str(_field(item, "repository")).strip()
+        tag = str(_field(item, "tag")).strip()
+        containers = _count(_field(item, "containers"))
+        images.append(
+            {
+                "id": str(_field(item, "id")).strip(),
+                "repo": "" if repo in ("", "<none>") else repo,
+                "tag": "" if tag in ("", "<none>") else tag,
+                "size": util.parse_size_bytes(_field(item, "size")),
+                "unique_size": util.parse_size_bytes(_field(item, "uniquesize")),
+                "created": str(_field(item, "createdsince")).strip(),
+                "created_at": str(_field(item, "createdat")).strip(),
+                "containers": containers,
+                "in_use": containers > 0,
+                "dangling": repo in ("", "<none>") or tag in ("", "<none>"),
+            }
+        )
+    unused_images = sorted(
+        (item for item in images if not item["in_use"] and item["id"]),
+        key=lambda item: item["size"],
+        reverse=True,
+    )[:200]
+
+    volumes = []
+    for item in _field(detail, "volumes", []) or []:
+        links = _count(_field(item, "links"))
+        volumes.append(
+            {
+                "name": str(_field(item, "name")),
+                "size": util.parse_size_bytes(_field(item, "size")),
+                "links": links,
+                "driver": str(_field(item, "driver")),
+            }
+        )
+
+    stopped = []
+    for item in _field(detail, "containers", []) or []:
+        if str(_field(item, "state")).lower() == "running":
+            continue
+        stopped.append(
+            {
+                "name": str(_field(item, "names")),
+                "image": str(_field(item, "image")),
+                "state": str(_field(item, "state")),
+                "size": util.parse_size_bytes(_field(item, "size")),
+            }
+        )
+
+    return {
+        "supported": bool(types),
+        "types": types,
+        "images": bucket("images"),
+        "containers": bucket("containers"),
+        "volumes": bucket("local volumes"),
+        "build_cache": bucket("build cache"),
+        "reclaimable": sum(item["reclaimable"] for item in types.values()),
+        "total_size": sum(item["size"] for item in types.values()),
+        "unused_images": unused_images,
+        "unused_volumes": sorted((item for item in volumes if item["links"] == 0), key=lambda item: item["size"], reverse=True),
+        "stopped_containers": stopped,
+    }
 
 
 def _normalize(host: Host, payload: dict[str, Any], latency_ms: int) -> dict[str, Any]:
@@ -422,6 +560,7 @@ def _normalize(host: Host, payload: dict[str, Any], latency_ms: int) -> dict[str
         **payload,
         "containers": containers,
         "stack_files": stacks,
+        "storage": _storage(payload.get("docker_storage")),
         "collected_epoch": payload.get("collected_epoch") or now,
         "hostname": payload.get("hostname") or host.alias,
     }
@@ -522,6 +661,7 @@ def _collect_local(host: Host) -> dict[str, Any]:
         "compose_version": "",
         "containers": [],
         "images": {},
+        "storage": _storage({}),
         "stack_files": {},
         "listeners": [],
         "failed_units": [],
@@ -563,6 +703,60 @@ def _human_bytes(value: int) -> str:
             return f"{value:.0f}{unit}" if unit == "B" else f"{value:.1f}{unit}"
         value /= 1024
     return f"{value:.1f}T"
+
+
+# ---------------------------------------------------------- docker storage
+# Same two reads as the collector's docker_storage(), but stand-alone so a
+# reclaim run can take a fresh before/after reading without paying for the
+# full telemetry sweep (container inspects, file hashes, Tailscale).
+REMOTE_STORAGE = r'''
+import json, subprocess
+
+def run(args, timeout=15):
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                           errors="replace", stdin=subprocess.DEVNULL)
+        return (p.stdout or "").strip()
+    except Exception:
+        return ""
+
+types = []
+for line in run(["docker", "system", "df", "--format", "{{json .}}"], 8).splitlines():
+    line = line.strip()
+    if line.startswith("{"):
+        try:
+            types.append(json.loads(line))
+        except Exception:
+            pass
+if not types:
+    for line in run(["docker", "system", "df"], 8).splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 5:
+            types.append({"Type": parts[0], "TotalCount": parts[1], "Active": parts[2],
+                          "Size": parts[3], "Reclaimable": " ".join(parts[4:])})
+detail = {}
+try:
+    detail = json.loads(run(["docker", "system", "df", "-v", "--format", "{{json .}}"], 10))
+except Exception:
+    detail = {}
+if not isinstance(detail, dict):
+    detail = {}
+print(json.dumps({"types": types, "detail": detail}))
+'''
+
+
+def fetch_storage(host: Host, *, key: Path | None = None) -> dict[str, Any]:
+    """Fresh Docker storage reading, used before and after a reclaim run."""
+    if host.local:
+        return _storage({})
+    result = _ssh(host, "python3 -", input_text=REMOTE_STORAGE, timeout=40, key=key)
+    if result.returncode != 0:
+        raise RuntimeError(_friendly_ssh_error(result.stderr or result.stdout or ""))
+    try:
+        raw = json.loads(result.stdout or "{}")
+    except ValueError as exc:
+        raise RuntimeError("could not read Docker storage on the host") from exc
+    return _storage(raw if isinstance(raw, dict) else {})
 
 
 # ------------------------------------------------------------ remote files

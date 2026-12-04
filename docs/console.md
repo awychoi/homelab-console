@@ -285,6 +285,9 @@ rotatable: they must also change inside the database.
   identity, NTP, failed units, RAID state and listener ports.
 - Container state, Docker health, restart counts, OOM kills, image tags and
   digests, and the compose project they belong to.
+- Docker disk use from `docker system df`: total size, and the images, build
+  cache and stopped containers that no container references. Unused images are
+  listed with repository, tag, size and age.
 - Per-stack status: `up`, `degraded`, `down`, `not deployed`, plus repo sync
   state: `synced`, `drift`, `extra`, `unknown`. The badge follows the latest
   fleet sample, so it can trail a just-completed deploy by one poll (about 30s);
@@ -293,6 +296,35 @@ rotatable: they must also change inside the database.
 - 24h samples power availability strips and temperature sparklines.
 
 ![Stacks](assets/screenshots/services.png)
+
+### Docker storage and reclaim
+
+The collector runs `docker system df` and `docker system df -v` alongside the
+rest of the probe, so storage costs one extra sub-second command per host and
+degrades to `supported: false` on a host without Docker. Both calls use the
+JSON output; older Docker builds that lack `--format` on `system df` still
+yield the four totals from the plain table, just not the per-image list.
+
+`reclaimable` is Docker's own sum for images, build cache, stopped containers
+and unused volumes. The console reports the **volumes** part but never removes
+volumes, because an unused volume can hold data from a stack that was deleted.
+
+**Reclaim space** posts the reviewed selection and starts a `reclaim` run:
+
+```text
+re-read docker system df
+  -> drop ids that are no longer unused (log why)
+  -> docker container prune -f        (if selected)
+  -> docker builder prune -f          (if selected)
+  -> docker rmi <ids…> in batches of 10
+  -> re-read docker system df, report bytes freed and what remains
+```
+
+Only ids that appear in the *unused* list are sent, and the run intersects the
+request with a fresh reading, so a container that started in the meantime
+keeps its image. `docker rmi` is the final guard: Docker refuses to remove an
+image a container references. Per-image failures are logged and the run fails
+only when nothing at all was freed.
 
 ### Stack files and folders
 
@@ -799,6 +831,7 @@ must carry a same-origin `Origin`. SSE uses a short-lived, run-scoped
 | GET/POST | `/api/hosts` | list / add host |
 | PATCH/DELETE | `/api/hosts/<alias>` | edit / remove |
 | POST | `/api/hosts/<alias>/test` | SSH probe |
+| POST | `/api/hosts/<alias>/reclaim` | remove reviewed unused Docker data (202 run; image ids only) |
 | GET | `/api/hosts/<alias>/terminal?path=…` | build an interactive SSH command for a host folder |
 | GET/POST | `/api/ssh/*` | keys, fingerprint, trust, install |
 | GET | `/api/stacks/<host>/<name>` | stack detail with files |

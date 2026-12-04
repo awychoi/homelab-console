@@ -17,6 +17,7 @@ if str(APP) not in sys.path:
 
 from homelab_console.app_service import AppService  # noqa: E402
 from homelab_console.config import Settings  # noqa: E402
+from homelab_console.runner import RunError  # noqa: E402
 from homelab_console.server import ConsoleHTTPServer  # noqa: E402
 
 TOKEN = "test-token"
@@ -371,6 +372,52 @@ class ServiceMetadataApiTests(unittest.TestCase):
             return response.status, json.loads(response.read() or b"{}")
         finally:
             conn.close()
+
+    def test_reclaim_starts_a_run_and_rejects_unsafe_selections(self):
+        fake_run = mock.MagicMock()
+        fake_run.id = "run-9"
+        fake_run.public.return_value = {"id": "run-9", "status": "running"}
+        self.app.tasks.reclaim = mock.MagicMock(return_value=fake_run)
+        image = "sha256:" + "a" * 64
+
+        status, payload = self.request(
+            "POST", "/api/hosts/pi-a/reclaim",
+            {"images": [image], "build_cache": True, "stopped_containers": False},
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["run_id"], "run-9")
+        self.app.tasks.reclaim.assert_called_once_with(
+            "pi-a", [image], build_cache=True, stopped_containers=False
+        )
+
+        # Nothing selected, a shell-shaped "id", an unknown host and an
+        # oversized batch are all refused before any run starts.
+        status, _ = self.request("POST", "/api/hosts/pi-a/reclaim", {})
+        self.assertEqual(status, 400)
+        status, _ = self.request("POST", "/api/hosts/pi-a/reclaim", {"images": ["--force"]})
+        self.assertEqual(status, 400)
+        status, _ = self.request("POST", "/api/hosts/nope/reclaim", {"build_cache": True})
+        self.assertEqual(status, 400)
+        status, _ = self.request("POST", "/api/hosts/pi-a/reclaim", {"images": [image] * 201})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.app.tasks.reclaim.call_count, 1)
+
+        # A host that is already busy is a conflict, not a server error.
+        self.app.tasks.reclaim.side_effect = RunError("pi-a already has a run in progress")
+        status, payload = self.request("POST", "/api/hosts/pi-a/reclaim", {"images": [image]})
+        self.assertEqual(status, 409)
+        self.assertIn("already has a run", payload["error"])
+
+        # A string "false" must not be read as true on a destructive option.
+        self.app.tasks.reclaim.side_effect = None
+        self.app.tasks.reclaim.reset_mock()
+        status, _ = self.request(
+            "POST", "/api/hosts/pi-a/reclaim", {"images": [image], "build_cache": "false"}
+        )
+        self.assertEqual(status, 202)
+        self.app.tasks.reclaim.assert_called_once_with(
+            "pi-a", [image], build_cache=False, stopped_containers=False
+        )
 
     def test_notice_dismissal_round_trip(self):
         status, payload = self.request("POST", "/api/notices", {"key": "id:repos-nested-pending"})

@@ -284,6 +284,34 @@ snapshot repo files
 The detailed release rules are in
 [Homelab Console → Updates](console.md#updates-that-verify-themselves).
 
+## Docker storage and reclaiming space
+
+Every host poll now reads `docker system df`, so the console can say how much
+of a Pi's card Docker is holding and how much of it no container needs.
+
+- The host page has a **Docker storage** section: total size, images in use
+  versus present, build cache, stopped containers, and the unused images
+  themselves (repository, tag, size, age). The fleet card shows a
+  **reclaimable** chip once a host has at least 500 MB to give back.
+- **Reclaim space** opens a review dialog that pre-selects the unused images
+  and lists build cache and stopped containers as separate opt-ins. Nothing is
+  deleted until you press the button, and the run log is streamed like any
+  other run.
+- Only images that no container references are offered, so running stacks are
+  never touched. The selection is re-checked inside the run against a fresh
+  `docker system df`: an image that gained a container while the dialog was
+  open is skipped and the log says why.
+- Removing an image deletes the local copy only. The next deploy or update
+  pulls it again, so an update rollback that needs a removed tag costs a pull.
+  Keep the last known-good tag if you want a fast offline rollback.
+- **Volumes are shown but never removed.** An unused volume can hold data from
+  a stack you removed, so the console reports it and leaves `docker volume rm`
+  to you.
+- This is the backlog tool. A normal update already removes older tags of the
+  *same* repository it just moved past (Settings → **Clean up images after a
+  verified update**); use **Reclaim space** for the accumulation across every
+  repo, for hosts that were updated outside the console, and for build cache.
+
 ## Repos
 
 Repos is the local git half of the console, separate from the Pi fleet.

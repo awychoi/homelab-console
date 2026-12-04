@@ -11,13 +11,14 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import shlex
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import stacks, updates, util
+from . import remote, stacks, updates, util
 from .config import Settings
 from .hosts import HostStore
 from .monitor import FleetMonitor
@@ -287,6 +288,12 @@ class TaskManager:
                 run.emit("   compose files were rolled back", "warning")
             run.finish("failed", error=str(exc), result=getattr(exc, "details", {}) or {})
             self.store.finish_run(run.id, "failed", str(exc))
+        except RunError as exc:
+            # An expected refusal (nothing selected, nothing reclaimable), not
+            # a bug: no traceback, just the reason in the run log.
+            run.emit(f"✗ {exc}", "error")
+            run.finish("failed", error=str(exc), result={})
+            self.store.finish_run(run.id, "failed", str(exc))
         except Exception as exc:
             # Repo queue failures are expected partial results, not bugs; keep
             # the queue payload available to the UI while still failing the run.
@@ -427,6 +434,83 @@ class TaskManager:
             "lifecycle", work, host=host_alias, svc=stack_name,
             title=f"{action} {host_alias}/{stack_name}",
             idle_for=(host_alias, stack_name),
+        )
+
+    # ------------------------------------------------------------- reclaim
+    def reclaim(
+        self,
+        host_alias: str,
+        images: list[str],
+        *,
+        build_cache: bool = False,
+        stopped_containers: bool = False,
+    ) -> Run:
+        """Remove unused Docker data the user selected.
+
+        The selection is re-checked against a fresh ``docker system df`` inside
+        the run: an image that gained a container since the dialog was opened is
+        skipped rather than deleted.  Docker would refuse it anyway, but the log
+        should say why instead of surfacing a raw conflict.
+        """
+        host = self.host_store.get(host_alias)
+        if host.local:
+            raise RunError("the controller has no Docker to reclaim")
+        active = self.active_for(host_alias, "")
+        if active:
+            raise RunError(f"{host_alias} already has a run in progress: {active.id} — wait for it to finish")
+
+        def work(run: Run) -> dict[str, Any]:
+            run.emit(f">> reclaim space on {host_alias}")
+            before = remote.fetch_storage(host)
+            unused = {item["id"]: item for item in before.get("unused_images") or []}
+            chosen = [image for image in dict.fromkeys(images) if image in unused]
+            for image in dict.fromkeys(images):
+                if image not in unused:
+                    run.emit(f"   skip {image[:19]} — in use or already removed", "warning")
+            if not chosen and not build_cache and not stopped_containers:
+                raise RunError("nothing to reclaim: every selected image is in use")
+
+            if stopped_containers:
+                run.emit(">> removing stopped containers")
+                _emit_result(run, remote.remote_shell(host, "docker container prune -f", timeout=180))
+            if build_cache:
+                run.emit(">> pruning build cache")
+                _emit_result(run, remote.remote_shell(host, "docker builder prune -f", timeout=300))
+
+            failures = 0
+            if chosen:
+                estimate = sum(int(unused[image]["size"]) for image in chosen)
+                run.emit(f">> removing {len(chosen)} unused image(s), about {util.human_bytes(estimate)}")
+                # Small batches: one stubborn image should not hide the rest.
+                for index in range(0, len(chosen), 10):
+                    batch = chosen[index:index + 10]
+                    run.emit("   $ docker rmi " + " ".join(image[:19] for image in batch))
+                    result = remote.remote_shell(
+                        host, "docker rmi " + " ".join(shlex.quote(image) for image in batch), timeout=600
+                    )
+                    _emit_result(run, result)
+                    if result.returncode != 0:
+                        failures += 1
+
+            after = remote.fetch_storage(host)
+            freed = max(0, int(before.get("total_size") or 0) - int(after.get("total_size") or 0))
+            remaining = int(after.get("reclaimable") or 0)
+            if failures and not freed:
+                raise RunError("no space was reclaimed; see the log for the failing image(s)")
+            run.emit(f"✓ reclaimed {util.human_bytes(freed)} · {util.human_bytes(remaining)} still reclaimable")
+            self.store.add_event(
+                "maintenance", "success", f"{host_alias}: reclaimed {util.human_bytes(freed)}", host=host_alias
+            )
+            return {
+                "host": host_alias,
+                "freed": freed,
+                "remaining": remaining,
+                "images": len(chosen),
+                "failures": failures,
+            }
+
+        return self.start(
+            "reclaim", work, host=host_alias, title=f"reclaim space on {host_alias}", idle_for=(host_alias, "")
         )
 
     # -------------------------------------------------------------- update

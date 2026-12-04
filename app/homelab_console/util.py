@@ -120,6 +120,47 @@ def human_duration(seconds: float | int | None) -> str:
     return f"{seconds}s"
 
 
+_SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kKmMgGtTpP]?)[iI]?[bB]\s*$")
+_SIZE_STEPS = {"": 0, "k": 1, "m": 2, "g": 3, "t": 4, "p": 5}
+
+
+def parse_size_bytes(value: Any) -> int:
+    """Parse the human sizes Docker prints ("12.64GB", "1.5MB", "0B").
+
+    Docker's ``system df`` humanizes with decimal units while the console
+    formats bytes with binary ones.  Parsing with the binary step makes the
+    round-trip exact, so the number in the console matches what ``docker
+    system df`` printed on the host.  Unparseable values ("N/A") are 0.
+    """
+    if value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    text = str(value).strip()
+    # "12.64GB (81%)" -- the percentage is presentation, not part of the size.
+    text = text.split("(", 1)[0].strip()
+    if not text or text.lower() in ("n/a", "unknown", "-"):
+        return 0
+    match = _SIZE_RE.match(text)
+    if not match:
+        return 0
+    number = float(match.group(1))
+    step = _SIZE_STEPS.get(match.group(2).lower(), 0)
+    return max(0, int(round(number * (1024 ** step))))
+
+
+def human_bytes(value: int | None) -> str:
+    """Binary byte size for logs ("1.3 GB"); mirrors the web UI's formatter."""
+    if value is None:
+        return "unknown"
+    number = float(max(0, int(value)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if number < 1024 or unit == "TB":
+            return f"{number:.0f} {unit}" if unit == "B" or number >= 100 else f"{number:.1f} {unit}"
+        number /= 1024
+    return f"{number:.1f} TB"
+
+
 def parse_docker_time(value: str | None) -> float | None:
     """Docker inspect timestamps ("0001-01-01T00:00:00Z" means never)."""
     if not value or value.startswith("0001-"):

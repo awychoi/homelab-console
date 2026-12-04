@@ -382,6 +382,7 @@ class FleetMonitor:
                 disk_pct = None
         memory = data.get("memory") or {}
         throttled = data.get("throttled") or {}
+        storage = data.get("storage") or {}
         host_stacks = [row for row in stacks_rows if row["host"] == host.alias]
         update_count = sum(len(row["updates"]) for row in host_stacks)
         exception_count = sum(1 for item in containers if item.get("exception"))
@@ -456,6 +457,9 @@ class FleetMonitor:
                 "updates": update_count,
                 "docker_version": data.get("docker_version") or "",
                 "compose_version": data.get("compose_version") or "",
+                "storage_reclaimable": storage.get("reclaimable") or 0,
+                "storage_total": storage.get("total_size") or 0,
+                "storage_unused_images": len(storage.get("unused_images") or []),
                 "tailscale": data.get("tailscale") or {},
                 "reboot_required": bool((data.get("time") or {}).get("reboot_required")),
                 "ntp_synced": (data.get("time") or {}).get("ntp_synced"),
