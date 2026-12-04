@@ -231,11 +231,13 @@ export async function showReclaim(ctx, host) {
     return;
   }
   const imageRows = images.map((image) => {
-    const name = image.repo ? `${image.repo}:${image.tag || 'latest'}` : `(dangling ${ui.shortSha(image.id, 12)})`;
+    const refs = image.refs || [];
+    const name = refs.length ? refs[0] : `(dangling ${ui.shortSha(image.id, 12)})`;
+    const extra = refs.length > 1 ? ` <span class="muted">+${refs.length - 1}</span>` : '';
+    const also = refs.length > 1 ? ` · also ${refs.slice(1).join(', ')}` : '';
     return `<label class="check reclaim-item">
       <input type="checkbox" data-image="${esc(image.id)}" data-size="${Number(image.size) || 0}" checked>
-      <span class="reclaim-name"><strong>${esc(name)}</strong>
-        <span class="reclaim-meta">${esc(ui.bytes(image.size))}${image.created ? ` · ${esc(image.created)}` : ''}</span></span>
+      <span class="reclaim-name"><strong>${esc(name)}</strong><span class="reclaim-meta">${esc(ui.bytes(image.size))}${extra}${image.created ? ` · ${esc(image.created)}` : ''}${esc(also)}</span></span>
     </label>`;
   }).join('');
   const options = [

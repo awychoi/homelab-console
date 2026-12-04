@@ -481,12 +481,19 @@ class TaskManager:
             if chosen:
                 estimate = sum(int(unused[image]["size"]) for image in chosen)
                 run.emit(f">> removing {len(chosen)} unused image(s), about {util.human_bytes(estimate)}")
+                # Remove by tag reference: Docker refuses `docker rmi <id>`
+                # for an image still tagged in more than one repository, which
+                # is how multi-tag images (:2.33.2 + :latest + :lts) survive.
+                # A dangling image has no refs, so it falls back to its id.
+                arguments: list[str] = []
+                for image in chosen:
+                    arguments.extend(unused[image].get("refs") or [image])
                 # Small batches: one stubborn image should not hide the rest.
-                for index in range(0, len(chosen), 10):
-                    batch = chosen[index:index + 10]
-                    run.emit("   $ docker rmi " + " ".join(image[:19] for image in batch))
+                for index in range(0, len(arguments), 20):
+                    batch = arguments[index:index + 20]
+                    run.emit("   $ docker rmi " + " ".join(entry[:19] for entry in batch))
                     result = remote.remote_shell(
-                        host, "docker rmi " + " ".join(shlex.quote(image) for image in batch), timeout=600
+                        host, "docker rmi " + " ".join(shlex.quote(entry) for entry in batch), timeout=600
                     )
                     _emit_result(run, result)
                     if result.returncode != 0:

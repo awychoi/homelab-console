@@ -27,6 +27,7 @@ from homelab_console import backups, profiles, releases, remote, sshkeys, stacks
 from homelab_console.app_service import WARMUP_SOFT_DEADLINE_S, AppService  # noqa: E402
 from homelab_console.config import Settings, ensure_workspace, reset_settings  # noqa: E402
 from homelab_console.hosts import Host, HostError, HostStore, upsert_ssh_config, validate_user  # noqa: E402
+from homelab_console.monitor import STORAGE_CARRY_S, FleetMonitor  # noqa: E402
 from homelab_console.runner import Run, TaskManager  # noqa: E402
 
 COMPOSE = """name: demo
@@ -1069,6 +1070,42 @@ class RunMetadataTests(unittest.TestCase):
         self.assertEqual(row["svc"], "demo")
 
 
+class StorageCarryForwardTests(unittest.TestCase):
+    """`docker system df` can time out mid-reclaim; the panel must not blank."""
+
+    def setUp(self):
+        self.monitor = FleetMonitor(
+            unittest.mock.MagicMock(),
+            unittest.mock.MagicMock(),
+            unittest.mock.MagicMock(),
+            unittest.mock.MagicMock(),
+        )
+
+    def test_a_timed_out_read_reuses_the_last_good_reading(self):
+        good = {"supported": True, "reclaimable": 12_000, "unused_images": [{"id": "x"}]}
+        self.monitor._update_storage("pi4", {"storage": good})
+        later = {"storage": {"supported": False}}
+        self.monitor._update_storage("pi4", later)
+        self.assertTrue(later["storage"]["supported"])
+        self.assertEqual(later["storage"]["reclaimable"], 12_000)
+        self.assertIsInstance(later["storage"]["stale_s"], int)
+        self.assertNotIn("stale_s", good)
+
+    def test_no_previous_reading_stays_unsupported(self):
+        data = {"storage": {"supported": False}}
+        self.monitor._update_storage("pi-a", data)
+        self.assertFalse(data["storage"]["supported"])
+
+    def test_an_expired_reading_is_not_reused(self):
+        self.monitor._storage_cache["pi4"] = (
+            util.now_ts() - STORAGE_CARRY_S - 1,
+            {"supported": True, "reclaimable": 5},
+        )
+        data = {"storage": {"supported": False}}
+        self.monitor._update_storage("pi4", data)
+        self.assertFalse(data["storage"]["supported"])
+
+
 class ReclaimRunTests(unittest.TestCase):
     """A reclaim run re-checks the selection before it deletes anything."""
 
@@ -1090,20 +1127,32 @@ class ReclaimRunTests(unittest.TestCase):
         before = {
             "total_size": 10_000,
             "reclaimable": 7_000,
-            "unused_images": [{"id": "sha256:" + "a" * 64, "size": 1_000}],
+            "unused_images": [
+                {"id": "sha256:" + "a" * 64, "size": 1_000, "refs": ["app/one:1.0", "app/one:latest"]},
+                {"id": "sha256:" + "d" * 64, "size": 500, "refs": []},
+            ],
         }
         after = {"total_size": 6_000, "reclaimable": 3_000, "unused_images": []}
         result = type("Result", (), {"returncode": 0, "stdout": "Deleted Images:\nuntagged: x", "stderr": ""})()
         with unittest.mock.patch.object(remote, "fetch_storage", side_effect=[before, after]), unittest.mock.patch.object(
             remote, "remote_shell", return_value=result
         ) as shell:
-            run = self._wait(self.manager.reclaim("pi-a", ["sha256:" + "a" * 64, "sha256:" + "b" * 64]))
+            run = self._wait(
+                self.manager.reclaim(
+                    "pi-a", ["sha256:" + "a" * 64, "sha256:" + "b" * 64, "sha256:" + "d" * 64]
+                )
+            )
 
         self.assertEqual(run.status, "ok", run.error)
         self.assertEqual(run.result["freed"], 4_000)
-        self.assertEqual(run.result["images"], 1)
+        self.assertEqual(run.result["images"], 2)
         command = shell.call_args.args[1]
-        self.assertIn("sha256:" + "a" * 64, command)
+        # Multi-tag images are removed by reference (ids are refused by Docker),
+        # and a dangling image with no refs still falls back to its id.
+        self.assertIn("app/one:1.0", command)
+        self.assertIn("app/one:latest", command)
+        self.assertIn("sha256:" + "d" * 64, command)
+        self.assertNotIn("sha256:" + "a" * 64, command)
         self.assertNotIn("sha256:" + "b" * 64, command)
         log = "\n".join(line["text"] for line in run.lines)
         self.assertIn("skip", log)
@@ -1448,6 +1497,11 @@ class DockerStorageTests(unittest.TestCase):
                 {"Names": "dead", "State": "exited", "Size": "2MB", "Image": "app/one:0.8"},
             ],
         },
+        # `system df -v` shows one tag per image; this map carries all of them.
+        "tags": {
+            "sha256:aaa": ["app/one:1.0"],
+            "sha256:bbb": ["app/one:0.9", "app/one:stable"],
+        },
     }
 
     def test_only_unreferenced_items_are_offered(self):
@@ -1458,7 +1512,11 @@ class DockerStorageTests(unittest.TestCase):
         self.assertEqual(storage["reclaimable"], util.parse_size_bytes("12.64GB"))
         # Sorted largest first, and the in-use image is never offered.
         self.assertEqual([item["id"] for item in storage["unused_images"]], ["sha256:bbb", "sha256:ccc"])
+        # One row per image, not per tag: bbb has two tags and must be removed
+        # by reference, because `docker rmi <id>` refuses a multi-tag image.
+        self.assertEqual(storage["unused_images"][0]["refs"], ["app/one:0.9", "app/one:stable"])
         self.assertFalse(storage["unused_images"][0]["in_use"])
+        self.assertEqual(storage["unused_images"][1]["refs"], [])
         self.assertTrue(storage["unused_images"][1]["dangling"])
         self.assertEqual([item["name"] for item in storage["unused_volumes"]], ["stale"])
         self.assertEqual([item["name"] for item in storage["stopped_containers"]], ["dead"])
@@ -1476,6 +1534,7 @@ class DockerStorageTests(unittest.TestCase):
         })
         self.assertEqual(storage["images"]["count"], 2)
         self.assertEqual(storage["unused_images"][0]["id"], "sha256:ddd")
+        self.assertEqual(storage["unused_images"][0]["refs"], ["x/y:1"])
 
 
 class UtilTests(unittest.TestCase):

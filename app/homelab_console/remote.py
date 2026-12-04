@@ -245,29 +245,46 @@ def docker_storage():
 
     ``--format`` needs a recent Docker; on anything older the plain table still
     yields the four totals, so the reclaimable number survives even when the
-    per-image list does not.  Both calls are cheap (well under a second here)
-    and failures degrade to an empty result instead of breaking the poll.
+    per-image list does not.  An active ``docker rmi`` can make the daemon take
+    ten seconds to answer, so the whole block bails out on the first slow call:
+    spending the probe budget here would push the collection past its SSH
+    timeout and drop everything else with it.
     """
+    started = time.time()
     types = []
-    for line in run(["docker", "system", "df", "--format", "{{json .}}"], timeout=8).splitlines():
+    for line in run(["docker", "system", "df", "--format", "{{json .}}"], timeout=10).splitlines():
         line = line.strip()
         if line.startswith("{"):
             try:
                 types.append(json.loads(line))
             except Exception:
                 pass
-    if not types:
-        for line in run(["docker", "system", "df"], timeout=8).splitlines()[1:]:
+    if not types and time.time() - started < 3:
+        # Fast empty answer means "--format" is unsupported, not a busy daemon.
+        for line in run(["docker", "system", "df"], timeout=10).splitlines()[1:]:
             parts = line.split()
             if len(parts) >= 5:
                 types.append({"Type": parts[0], "TotalCount": parts[1], "Active": parts[2],
                               "Size": parts[3], "Reclaimable": " ".join(parts[4:])})
+    if not types:
+        return {"types": [], "detail": {}, "tags": {}}
     detail = {}
     try:
         detail = json.loads(run(["docker", "system", "df", "-v", "--format", "{{json .}}"], timeout=10))
     except Exception:
         detail = {}
-    return {"types": types, "detail": detail if isinstance(detail, dict) else {}}
+    # `system df -v` prints a single tag per image; reclaim needs every tag,
+    # otherwise a multi-tag image is untagged one tag per run.
+    tags = {}
+    for line in run(["docker", "images", "--no-trunc", "--format", "{{.ID}}|{{.Repository}}|{{.Tag}}"], timeout=10).splitlines():
+        parts = line.split("|")
+        if len(parts) != 3:
+            continue
+        image_id, repository, tag = parts
+        if repository == "<none>" or tag == "<none>":
+            continue
+        tags.setdefault(image_id, []).append(f"{repository}:{tag}")
+    return {"types": types, "detail": detail if isinstance(detail, dict) else {}, "tags": tags}
 
 def containers():
     ids = run(["docker", "ps", "-aq"], timeout=10).split()
@@ -456,27 +473,40 @@ def _storage(raw: dict[str, Any] | None) -> dict[str, Any]:
         return types.get(name) or {"count": 0, "active": 0, "size": 0, "reclaimable": 0}
 
     detail = raw.get("detail") or {}
-    images = []
+    tag_map = raw.get("tags") or {}
+    # `docker system df -v` prints one row per tag, so an image carrying
+    # several tags (portainer/agent:2.33.2 + :latest + :lts) appears more than
+    # once.  Group by image id: it is one thing to keep or remove, and its
+    # refs are what `docker rmi` needs -- removing by id is refused while the
+    # image is still tagged in more than one repository.
+    images: dict[str, dict[str, Any]] = {}
     for item in _field(detail, "images", []) or []:
+        image_id = str(_field(item, "id")).strip()
+        if not image_id:
+            continue
         repo = str(_field(item, "repository")).strip()
         tag = str(_field(item, "tag")).strip()
         containers = _count(_field(item, "containers"))
-        images.append(
-            {
-                "id": str(_field(item, "id")).strip(),
-                "repo": "" if repo in ("", "<none>") else repo,
-                "tag": "" if tag in ("", "<none>") else tag,
+        entry = images.get(image_id)
+        if entry is None:
+            refs = [str(value) for value in (tag_map.get(image_id) or []) if value]
+            if not refs and repo not in ("", "<none>") and tag not in ("", "<none>"):
+                refs = [f"{repo}:{tag}"]
+            entry = images[image_id] = {
+                "id": image_id,
+                "refs": refs,
                 "size": util.parse_size_bytes(_field(item, "size")),
                 "unique_size": util.parse_size_bytes(_field(item, "uniquesize")),
                 "created": str(_field(item, "createdsince")).strip(),
                 "created_at": str(_field(item, "createdat")).strip(),
-                "containers": containers,
-                "in_use": containers > 0,
-                "dangling": repo in ("", "<none>") or tag in ("", "<none>"),
+                "containers": 0,
+                "in_use": False,
+                "dangling": not refs,
             }
-        )
+        entry["containers"] = max(entry["containers"], containers)
+        entry["in_use"] = entry["containers"] > 0
     unused_images = sorted(
-        (item for item in images if not item["in_use"] and item["id"]),
+        (item for item in images.values() if not item["in_use"]),
         key=lambda item: item["size"],
         reverse=True,
     )[:200]
@@ -564,6 +594,9 @@ def _normalize(host: Host, payload: dict[str, Any], latency_ms: int) -> dict[str
         "collected_epoch": payload.get("collected_epoch") or now,
         "hostname": payload.get("hostname") or host.alias,
     }
+    # The normalized view replaces the raw df payload; shipping both would
+    # double the state size with no reader for the raw copy.
+    data.pop("docker_storage", None)
     return {
         "alias": host.alias,
         "online": True,
@@ -710,7 +743,7 @@ def _human_bytes(value: int) -> str:
 # reclaim run can take a fresh before/after reading without paying for the
 # full telemetry sweep (container inspects, file hashes, Tailscale).
 REMOTE_STORAGE = r'''
-import json, subprocess
+import json, subprocess, time
 
 def run(args, timeout=15):
     try:
@@ -720,20 +753,24 @@ def run(args, timeout=15):
     except Exception:
         return ""
 
+started = time.time()
 types = []
-for line in run(["docker", "system", "df", "--format", "{{json .}}"], 8).splitlines():
+for line in run(["docker", "system", "df", "--format", "{{json .}}"], 10).splitlines():
     line = line.strip()
     if line.startswith("{"):
         try:
             types.append(json.loads(line))
         except Exception:
             pass
-if not types:
-    for line in run(["docker", "system", "df"], 8).splitlines()[1:]:
+if not types and time.time() - started < 3:
+    for line in run(["docker", "system", "df"], 10).splitlines()[1:]:
         parts = line.split()
         if len(parts) >= 5:
             types.append({"Type": parts[0], "TotalCount": parts[1], "Active": parts[2],
                           "Size": parts[3], "Reclaimable": " ".join(parts[4:])})
+if not types:
+    print(json.dumps({"types": [], "detail": {}, "tags": {}}))
+    raise SystemExit(0)
 detail = {}
 try:
     detail = json.loads(run(["docker", "system", "df", "-v", "--format", "{{json .}}"], 10))
@@ -741,7 +778,16 @@ except Exception:
     detail = {}
 if not isinstance(detail, dict):
     detail = {}
-print(json.dumps({"types": types, "detail": detail}))
+tags = {}
+for line in run(["docker", "images", "--no-trunc", "--format", "{{.ID}}|{{.Repository}}|{{.Tag}}"], 10).splitlines():
+    parts = line.split("|")
+    if len(parts) != 3:
+        continue
+    image_id, repository, tag = parts
+    if repository == "<none>" or tag == "<none>":
+        continue
+    tags.setdefault(image_id, []).append(repository + ":" + tag)
+print(json.dumps({"types": types, "detail": detail, "tags": tags}))
 '''
 
 

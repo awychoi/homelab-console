@@ -326,6 +326,20 @@ keeps its image. `docker rmi` is the final guard: Docker refuses to remove an
 image a container references. Per-image failures are logged and the run fails
 only when nothing at all was freed.
 
+Images are listed once per image id, not once per tag: `portainer/agent` may
+carry `:2.33.2`, `:latest` and `:lts` at the same time. Docker refuses
+`docker rmi <id>` while an image is tagged in more than one repository, so the
+run sends every tag reference it found via `docker images --no-trunc`. That is
+what lets a multi-tag image be reclaimed in one pass instead of one tag per
+run.
+
+`docker system df` contends with an active `docker rmi` and can take ten
+seconds to answer. When the probe misses that window, the collector stops after
+the first slow call rather than spending the rest of its budget, and the
+monitor reuses the previous reading for up to fifteen minutes, marking it
+stale. The UI shows a `~` on the fleet chip and "last read …" on the host page
+instead of blanking the panel in the middle of a reclaim.
+
 ### Stack files and folders
 
 Deploy uploads **every file in the stack's repo folder** — the compose file,

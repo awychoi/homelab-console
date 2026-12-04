@@ -21,6 +21,11 @@ from .store import Store
 
 log = logging.getLogger("hlc.monitor")
 
+# A busy Docker daemon can take ten seconds to answer `system df`; when the
+# probe times it out, keep the last good reading for this long instead of
+# blanking the storage panel mid-reclaim.
+STORAGE_CARRY_S = 900
+
 TEMP_WARN = 75.0
 TEMP_BAD = 82.0
 DISK_WARN = 85.0
@@ -62,6 +67,7 @@ class FleetMonitor:
         self._last_host_status: dict[str, str] = {}
         self._last_stack_status: dict[str, str] = {}
         self._collections = 0
+        self._storage_cache: dict[str, tuple[int, dict[str, Any]]] = {}
         self.on_releases_updated: Callable[[dict[str, Any]], None] | None = None
         self.release_log: list[str] = []
 
@@ -144,6 +150,9 @@ class FleetMonitor:
                                 "data": None,
                             }
                         )
+        for snap in host_snaps:
+            if snap.get("online") and isinstance(snap.get("data"), dict):
+                self._update_storage(snap["alias"], snap["data"])
         by_alias = {snap["alias"]: snap for snap in host_snaps}
 
         all_stacks = stacks.discover(self.settings, [host.alias for host in hosts])
@@ -284,6 +293,28 @@ class FleetMonitor:
         self._maybe_check_releases()
         log.debug("collection finished in %sms", snapshot["duration_ms"])
         return snapshot
+
+    def _update_storage(self, alias: str, data: dict[str, Any]) -> None:
+        """Keep the last good Docker-storage reading across a busy daemon.
+
+        ``docker system df`` contends with an active ``docker rmi`` and can
+        exceed the probe timeout.  Dropping the reading would empty the host's
+        storage panel exactly while a reclaim is running, so reuse the previous
+        one and mark it stale.
+        """
+        storage = data.get("storage") or {}
+        now = util.now_ts()
+        if storage.get("supported"):
+            self._storage_cache[alias] = (now, storage)
+            return
+        cached = self._storage_cache.get(alias)
+        if not cached:
+            return
+        at, previous = cached
+        age = now - at
+        if age > STORAGE_CARRY_S:
+            return
+        data["storage"] = {**previous, "stale_s": age}
 
     def _maybe_check_releases(self) -> None:
         if self._release_checking:
@@ -460,6 +491,7 @@ class FleetMonitor:
                 "storage_reclaimable": storage.get("reclaimable") or 0,
                 "storage_total": storage.get("total_size") or 0,
                 "storage_unused_images": len(storage.get("unused_images") or []),
+                "storage_stale_s": storage.get("stale_s") or 0,
                 "tailscale": data.get("tailscale") or {},
                 "reboot_required": bool((data.get("time") or {}).get("reboot_required")),
                 "ntp_synced": (data.get("time") or {}).get("ntp_synced"),

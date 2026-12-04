@@ -22,10 +22,12 @@ function hostCard(host) {
   const updateCount = summary.updates || 0;
   const badCount = summary.containers_bad || 0;
   const reclaimable = Number(summary.storage_reclaimable) || 0;
-  // Below 500 MB the chip is noise next to the update and throttle chips; the
-  // host page always shows the exact figure.
-  const reclaimChip = reclaimable >= 500 * 1024 * 1024
-    ? `<a class="chip warn" href="${hostHref(host.alias)}" title="Unused images, build cache and stopped containers">${icon('layers', 11)} ${ui.bytes(reclaimable)} reclaimable</a>`
+  // Any reclaimable byte gets a chip so the fleet never disagrees with the
+  // host page; amber only once it is worth acting on. A "~" means the daemon
+  // was too busy to answer and the number is the previous reading.
+  const reclaimStale = Number(summary.storage_stale_s) || 0;
+  const reclaimChip = reclaimable >= 1024 * 1024
+    ? `<a class="chip ${reclaimable >= 500 * 1024 * 1024 ? 'warn' : 'good'}" href="${hostHref(host.alias)}" title="Unused images, build cache and stopped containers${reclaimStale ? ` · last read ${reclaimStale}s ago` : ''}">${icon('layers', 11)} ${reclaimStale ? '~' : ''}${ui.bytes(reclaimable)} reclaimable</a>`
     : '';
   return `<div class="card host-card ${offline ? 'offline' : ''}">
     <div class="host-top">
@@ -163,7 +165,7 @@ export default {
     const containerWord = summary.containers_running === 1 ? 'container' : 'containers';
     const updateWord = summary.updates_available === 1 ? 'update' : 'updates';
     const reclaimTotal = hosts.reduce((sum, host) => sum + (Number(host.summary?.storage_reclaimable) || 0), 0);
-    const reclaimPart = reclaimTotal >= 1024 ** 3
+    const reclaimPart = reclaimTotal >= 1024 * 1024
       ? `<span class="dot">·</span><strong>${ui.bytes(reclaimTotal)}</strong> reclaimable`
       : '';
     const actions = `

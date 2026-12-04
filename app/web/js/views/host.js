@@ -44,6 +44,29 @@ export default {
     const stoppedBytes = Number(storage.containers?.reclaimable) || 0;
     const unusedVolumes = storage.unused_volumes || [];
     const topUnused = unusedImages.slice(0, 8);
+    // A busy daemon can miss a poll; the server then reuses the last reading
+    // and says how old it is, so the panel never blanks mid-reclaim.
+    const generatedAt = Number(ctx.state?.generated_at) || 0;
+    const storageAge = Number(storage.stale_s) || 0;
+    const storageWhen = storageAge && generatedAt ? `last read ${ui.ago(generatedAt - storageAge)}` : '';
+    const activeReclaim = (ctx.state?.runs || []).find(
+      (run) => run.kind === 'reclaim' && run.host === alias && run.status === 'running',
+    );
+    const storageSummary = activeReclaim
+      ? `reclaim in progress${storageWhen ? ` · ${storageWhen}` : ''}`
+      : storage.supported === false
+        ? 'Docker not reported by this host'
+        : reclaimable
+          ? `${ui.bytes(reclaimable)} reclaimable${storageWhen ? ` · ${storageWhen}` : ''}`
+          : 'nothing to reclaim';
+    // An image can carry several tags (:2.33.2 + :latest + :lts); show the
+    // first and fold the rest into a +N so the row stays one line.
+    const imageLabel = (image) => {
+      const refs = image.refs || [];
+      if (!refs.length) return `<span class="muted">(dangling ${esc(ui.shortSha(image.id, 12))})</span>`;
+      const extra = refs.length > 1 ? ` <span class="muted" title="${esc(refs.slice(1).join(', '))}">+${refs.length - 1}</span>` : '';
+      return `${esc(refs[0])}${extra}`;
+    };
 
     return `
       ${pageHead({
@@ -158,8 +181,8 @@ export default {
       <div class="section">
         <div class="section-head">
           <div class="section-title">Docker storage</div>
-          <div class="section-sub">${storage.supported === false ? 'Docker not reported by this host' : reclaimable ? `${ui.bytes(reclaimable)} reclaimable` : 'nothing to reclaim'}</div>
-          <div class="right"><button class="btn danger sm" data-action="reclaim" ${reclaimable || stoppedBytes || buildCacheBytes ? '' : 'disabled'}>${icon('trash', 12)} Reclaim space</button></div>
+          <div class="section-sub">${storageSummary}</div>
+          <div class="right"><button class="btn danger sm" data-action="reclaim" ${activeReclaim || !(reclaimable || stoppedBytes || buildCacheBytes) ? 'disabled' : ''}>${activeReclaim ? '<span class="spinner sm"></span> Reclaiming…' : `${icon('trash', 12)} Reclaim space`}</button></div>
         </div>
         ${storage.supported === false
           ? `<div class="card"><div class="card-body"><div class="info-box">${icon('info')}<div>This host did not answer <span class="mono">docker system df</span>, so the console cannot report image sizes. The host is still monitored normally.</div></div></div></div>`
@@ -180,7 +203,7 @@ export default {
             <div class="card-head"><div class="card-title">Unused images</div><div class="card-sub">${unusedImages.length} removable${unusedImages.length > topUnused.length ? ` · top ${topUnused.length} by size` : ''}</div></div>
             <div class="table-wrap"><table class="data"><thead><tr><th>Image</th><th class="right">Size</th><th>Added</th></tr></thead>
               <tbody>${topUnused.length ? topUnused.map((image) => `<tr>
-                <td class="mono image-text">${image.repo ? `${esc(image.repo)}:${esc(image.tag || 'latest')}` : `<span class="muted">(dangling ${esc(ui.shortSha(image.id, 12))})</span>`}</td>
+                <td class="mono image-text">${imageLabel(image)}</td>
                 <td class="num">${esc(ui.bytes(image.size))}</td>
                 <td class="muted">${esc(image.created || '—')}</td>
               </tr>`).join('') : '<tr><td colspan="3" class="table-empty">No unused images — Docker storage is already tidy.</td></tr>'}</tbody>
