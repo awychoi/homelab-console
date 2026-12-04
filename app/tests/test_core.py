@@ -28,6 +28,7 @@ from homelab_console.app_service import WARMUP_SOFT_DEADLINE_S, AppService  # no
 from homelab_console.config import Settings, ensure_workspace, reset_settings  # noqa: E402
 from homelab_console.hosts import Host, HostError, HostStore, upsert_ssh_config, validate_user  # noqa: E402
 from homelab_console.monitor import STORAGE_CARRY_S, FleetMonitor  # noqa: E402
+from homelab_console.store import Store  # noqa: E402
 from homelab_console.runner import Run, TaskManager  # noqa: E402
 
 COMPOSE = """name: demo
@@ -1068,6 +1069,32 @@ class RunMetadataTests(unittest.TestCase):
         row = next(item for item in self.manager.list(5) if item["id"] == run.id)
         self.assertEqual(row["service"], "web")
         self.assertEqual(row["svc"], "demo")
+
+
+class InterruptedRunTests(unittest.TestCase):
+    """Quitting mid-run must leave a record, not a run stuck on "running"."""
+
+    def test_runs_left_running_are_closed_and_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings.load(Path(tmp))
+            store = Store(settings)
+            try:
+                store.start_run("run-1", "reclaim", "pi4", "", str(Path(tmp) / "a.log"))
+                store.start_run("run-2", "update", "pi3", "n8n", str(Path(tmp) / "b.log"))
+                store.finish_run("run-2", "ok")
+                rows = store.mark_interrupted_runs()
+                again = store.mark_interrupted_runs()
+                statuses = {row["id"]: row["status"] for row in store.runs()}
+            finally:
+                store.close()
+        self.assertEqual([row["id"] for row in rows], ["run-1"])
+        self.assertEqual(rows[0]["kind"], "reclaim")
+        self.assertEqual(rows[0]["host"], "pi4")
+        self.assertIn("finished", rows[0])
+        # Idempotent: a clean second start reports nothing.
+        self.assertEqual(again, [])
+        self.assertEqual(statuses["run-1"], "interrupted")
+        self.assertEqual(statuses["run-2"], "ok")
 
 
 class StorageCarryForwardTests(unittest.TestCase):

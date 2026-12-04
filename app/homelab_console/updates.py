@@ -683,13 +683,54 @@ def _tcp_probe_fragment(address: str) -> str:
     return f"exec 3<>/dev/tcp/{probe}/{port}"
 
 
-def _port_probe(host: Host, ports: list[tuple[str, str]]) -> dict[str, Any]:
+def _service_ips(host: Host, rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Container IP per compose service, for probes that must skip the proxy.
+
+    A published port is answered by Docker's userland proxy as soon as the
+    container starts, even if the process inside has not bound anything yet.
+    """
+    names: dict[str, str] = {}
+    for row in rows:
+        service = str(row.get("Service") or "")
+        name = str(row.get("Name") or "")
+        if service and name:
+            names.setdefault(service, name)
+    if not names:
+        return {}
+    quoted = " ".join(shlex.quote(name) for name in names.values())
+    result = remote.remote_shell(
+        host,
+        "docker inspect --format '{{.Name}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "
+        + quoted,
+        timeout=20,
+    )
+    by_name: dict[str, str] = {}
+    for line in (result.stdout or "").splitlines():
+        name, _, addresses = line.partition("|")
+        address = next((item for item in addresses.split() if item), "")
+        if name.strip() and address:
+            by_name[name.strip().lstrip("/")] = address
+    return {service: by_name[name] for service, name in names.items() if name in by_name}
+
+
+def _port_probe(
+    host: Host,
+    ports: list[tuple[str, str]],
+    service_ips: dict[str, str] | None = None,
+    container_ports: dict[str, str] | None = None,
+) -> dict[str, Any]:
     if not ports or host.local:
         return {"checked": 0, "ok": True, "failures": []}
     script_parts = []
+    in_container = 0
     for service, address in ports:
         _, _, port = address.rpartition(":")
-        target = shlex.quote(_tcp_probe_fragment(address))
+        container_port = str((container_ports or {}).get(service) or "")
+        ip = (service_ips or {}).get(service) or ""
+        probe_address = f"{ip}:{container_port}" if ip and container_port.isdigit() else address
+        if probe_address != address:
+            in_container += 1
+        target = shlex.quote(_tcp_probe_fragment(probe_address))
         ok_label = shlex.quote(f"{service}:{port}:OK")
         fail_label = shlex.quote(f"{service}:{port}:FAIL")
         script_parts.append(
@@ -702,7 +743,12 @@ def _port_probe(host: Host, ports: list[tuple[str, str]]) -> dict[str, Any]:
         line = line.strip()
         if line.endswith(":FAIL"):
             failures.append(line.rsplit(":", 1)[0])
-    return {"checked": len(ports), "ok": not failures, "failures": failures}
+    return {
+        "checked": len(ports),
+        "ok": not failures,
+        "failures": failures,
+        "in_container": in_container,
+    }
 
 
 def describe_health(health: dict[str, Any]) -> str:
@@ -730,6 +776,15 @@ def wait_healthy(
     last: dict[str, Any] = {}
     specs = stack.services
     ports = _tcp_ports(specs)
+    # Published ports answered by the proxy say nothing about the app inside,
+    # so probe the container's own address when one is available.
+    container_ports = {
+        spec.name: str(port.get("container_port") or "")
+        for spec in specs
+        for port in spec.ports
+        if port.get("protocol") == "tcp" and str(port.get("container_port") or "").isdigit()
+    }
+    service_ips: dict[str, str] | None = None
     while time.time() < deadline:
         rows = compose_ps(host, stack.name, remote_root)
         by_service = {}
@@ -754,8 +809,16 @@ def wait_healthy(
             elif health in ("unhealthy", "starting"):
                 all_healthy = False
         last = {"services": states, "ports": [], "port_failures": []}
+        # A restart loop will not fix itself inside the timeout; say so now
+        # instead of holding the run open for the whole ready window.
+        crashed = [name for name, value in states.items() if value.split("/")[0] in ("restarting", "dead")]
+        if crashed:
+            log(f"   crashed: {', '.join(f'{name}={states[name]}' for name in crashed)}")
+            return {"ok": False, "states": states, "ports": [], "port_failures": [], "timeout": timeout}
         if all_running and all_healthy:
-            probe = _port_probe(host, ports)
+            if service_ips is None:
+                service_ips = _service_ips(host, rows)
+            probe = _port_probe(host, ports, service_ips, container_ports)
             last["ports"] = probe
             if probe["ok"]:
                 log(f"   healthy: {', '.join(f'{k}={v}' for k, v in states.items())}")
@@ -983,7 +1046,7 @@ def perform_update(
         _compose_recreate(host, updated, settings.remote_root, list(target.get("services_affected") or []), log)
         log(">> waiting for health")
         health = wait_healthy(
-            host, updated, settings.remote_root, log, timeout=int(settings.get("health_timeout_s", 120))
+            host, updated, settings.remote_root, log, timeout=int(settings.get("health_timeout_s", 300))
         )
         if not health.get("ok"):
             raise UpdateError(
@@ -1074,7 +1137,7 @@ def rollback_to_snapshot(
         raise UpdateError(f"rollback push failed: {push.get('error')}")
     _compose_up(host, restored, settings.remote_root, log)
     health = wait_healthy(
-        host, restored, settings.remote_root, log, timeout=int(settings.get("health_timeout_s", 120))
+        host, restored, settings.remote_root, log, timeout=int(settings.get("health_timeout_s", 300))
     )
     if not health.get("ok"):
         raise UpdateError(f"rollback containers did not become healthy: {describe_health(health)}")

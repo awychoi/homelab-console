@@ -316,6 +316,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         state["git"] = stacks.git_status(self.app.settings)
         state["policies"] = self.app.store.policies()
         state["runs"] = self.app.tasks.list(10)
+        state["interrupted_runs"] = self.app.interrupted_runs
         state["activity"] = self.app.store.events(30)
         state["release_check"] = self.app.monitor.release_status()
         state["auto_update_enabled"] = bool(self.app.settings.get("auto_update_enabled", False))
@@ -484,16 +485,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                     raise ApiError(404, "run not found")
                 log_path = self.app.settings.runs_dir / f"{run_id}.log"
                 text = util.read_text(log_path)
-                return self._send_json(
-                    200,
-                    {
-                        **row,
-                        "lines": [
-                            {"i": index, "ts": row["started"], "text": line, "level": "info"}
-                            for index, line in enumerate(text.splitlines())
-                        ],
-                    },
-                )
+                return self._send_json(200, {**row, "lines": _log_lines(text, row["started"])})
             since = _int(query.get("since", ["0"])[0], 0)
             return self._send_json(200, run.public(since=since))
         if method == "GET" and len(rest) == 3 and rest[2] == "stream":
@@ -1911,6 +1903,26 @@ def _plan_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "remote_skipped": plan.get("remote_skipped", []),
         "changes": [change.public() for change in plan["changes"]],
     }
+
+
+def _log_lines(text: str, fallback_ts: int) -> list[dict[str, Any]]:
+    """Split a saved run log into the line shape the run modal expects.
+
+    The file writes ``<iso timestamp> <text>`` per line; the modal adds its own
+    clock, so the stamp is parsed back into ``ts`` instead of being printed.
+    """
+    lines: list[dict[str, Any]] = []
+    for index, raw in enumerate(text.splitlines()):
+        stamp = fallback_ts
+        body = raw
+        head, separator, rest = raw.partition(" ")
+        if separator:
+            parsed = util.parse_docker_time(head)
+            if parsed:
+                stamp = int(parsed)
+                body = rest
+        lines.append({"i": index, "ts": stamp, "text": body, "level": "info"})
+    return lines
 
 
 def _dir_size(path: Path) -> int:

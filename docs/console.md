@@ -585,12 +585,19 @@ snapshot repo files
   -> on failure: restore snapshot, push, up again
 ```
 
-- **Green means containers and their published ports.** Every expected
-  container must be `running` (and `healthy` where a healthcheck exists), then
-  the gate opens one loopback TCP connection to each published port. The probe
-  connects and closes immediately (`exec 3<>/dev/tcp/...`), so a container
-  that is "healthy" while its port is closed fails verification — and the run
-  log names the exact `service:port` under `ports failing:`.
+- **Green means containers and their ports.** Every expected container must be
+  `running` (and `healthy` where a healthcheck exists), then the gate opens a
+  TCP connection to each published port. The probe connects and closes
+  immediately (`exec 3<>/dev/tcp/...`), so a container that is "healthy" while
+  its port is closed fails verification — and the run log names the exact
+  `service:port` under `ports failing:`.
+- **The probe goes to the container, not the proxy.** Docker's userland proxy
+  answers a published port as soon as the container starts, so a loopback
+  connect proves nothing about the process inside; n8n reported "complete" a
+  second after `Started` and only began serving a minute later. The gate
+  inspects the container's bridge address and connects to `container_ip:
+  container_port`, which succeeds only once the app itself is listening. A
+  host-network or address-less container falls back to the published port.
 - Critical stacks require an explicit backup acknowledgement. The stack's
   **Safety & backup** profile supplies the data paths, the pre-update note,
   and an optional PostgreSQL dump plan. The update dialog shows the latest
@@ -705,6 +712,22 @@ snapshot repo files
   instead of serving the previous upstream's value for up to six hours.
 
 </details>
+
+### Runs and the console process
+
+A run is a thread inside the console backend, so **quitting or crashing the
+console ends every run in flight**. There is no daemon behind the app and no
+remote supervisor: the SSH child is killed with the process. What survives is
+the record and the log file.
+
+On the next start the console closes those rows as `interrupted`, writes a
+`run` event naming each one, and paints them as chips in the bottom-left corner.
+Clicking a chip opens that run's log from disk — the modal
+reads `/api/runs/<id>` when there is no live stream — so you can see exactly
+how far the reclaim or update got before it was cut off.
+
+Activity keeps the same rows forever; the chips only cover the runs that were
+alive when the process last exited.
 
 ### Activity and git hygiene
 
@@ -904,7 +927,7 @@ Persisted in `.hlc/config.json` (mode 600) and editable in Settings.
 | `release_sources` | `{}` | per-image source overrides; edited in Settings or API |
 | `stack_profiles` | `{}` | per-`host/stack` safety, backup note and PostgreSQL plan |
 | `history_days` | 30 | sample retention |
-| `health_timeout_s` | 90 | verify timeout after deploy/update |
+| `health_timeout_s` | 300 | ready timeout after deploy/update (30–600) |
 | `remote_root` | `/opt/stacks` | host-side stack root |
 | `auto_update_enabled` | false | master switch for `auto` policies |
 | `check_releases_on_start` | true | refresh cache at launch |

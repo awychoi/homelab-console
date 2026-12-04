@@ -1,4 +1,4 @@
-import { streamRun, ApiError } from './api.js';
+import { api, streamRun, ApiError } from './api.js';
 
 /* ------------------------------------------------------------------ icons */
 const ICONS = {
@@ -493,6 +493,9 @@ export function runModal(ctx, runId, title = 'Run', options = {}) {
   const setStatus = (status, error = '') => {
     if (status === 'running') {
       statusElement.innerHTML = `<span class="spinner"></span><span class="muted">running…</span>`;
+    } else if (status === 'interrupted') {
+      statusElement.innerHTML = `${pill('warn', 'interrupted')}<span class="muted">The console closed before this run finished</span>`;
+      noteElement.textContent = 'The log stops where the console stopped; Activity keeps this run.';
     } else if (status === 'ok') {
       statusElement.innerHTML = `${pill('ok', 'complete')}<span class="muted">finished successfully</span>`;
       noteElement.textContent = 'Run complete. Review the repo diff, then commit when ready.';
@@ -508,28 +511,48 @@ export function runModal(ctx, runId, title = 'Run', options = {}) {
     ctx.refreshState({ force: true });
   });
 
-  closeStream = streamRun(runId, {
-    onLines: (lines) => append(lines),
-    onStatus: (status) => setStatus(status),
-    onDone: (meta) => {
-      finished = true;
-      setStatus(meta.status, meta.error);
-      if (meta.result && Object.keys(meta.result).length) {
-        resultElement.innerHTML = `<details><summary class="muted tiny plain-summary">run details</summary><pre class="log mt-1">${esc(JSON.stringify(meta.result, null, 2))}</pre></details>`;
-      }
-      // The modal already shows the outcome; a toast here duplicates the
-      // background chip (or the inline row) that owns the run's status.
-      if (!options.quiet) {
-        if (meta.status === 'ok') toast('Run complete', 'ok', title);
-        else toast('Run failed', 'err', meta.error || title);
-      }
-      ctx.refreshState({ force: true });
-    },
-    onError: (error) => {
+  const done = (meta) => {
+    finished = true;
+    setStatus(meta.status, meta.error);
+    if (meta.result && Object.keys(meta.result).length) {
+      resultElement.innerHTML = `<details><summary class="muted tiny plain-summary">run details</summary><pre class="log mt-1">${esc(JSON.stringify(meta.result, null, 2))}</pre></details>`;
+    }
+    // The modal already shows the outcome; a toast here duplicates the
+    // background chip (or the inline row) that owns the run's status.
+    if (!options.quiet) {
+      if (meta.status === 'ok') toast('Run complete', 'ok', title);
+      else toast('Run failed', 'err', meta.error || title);
+    }
+    ctx.refreshState({ force: true });
+  };
+
+  // A run that outlived its stream (or the process that ran it) has no SSE
+  // endpoint any more; its log lives on disk and /api/runs/<id> serves it.
+  // Read once first so an interrupted or finished run still opens.
+  api.get(`/api/runs/${encodeURIComponent(runId)}`)
+    .then((run) => {
       if (finished) return;
-      setStatus('failed', error?.message || 'stream error');
-    },
-  });
+      if (run?.status && run.status !== 'running') {
+        const subtitle = ref.overlay.querySelector('.modal-sub');
+        if (subtitle) subtitle.textContent = 'Saved log · this run is not streaming';
+        setStatus(run.status, run.error);
+        append(run.lines || []);
+        done(run);
+        return;
+      }
+      closeStream = streamRun(runId, {
+        onLines: (lines) => append(lines),
+        onStatus: (status) => setStatus(status),
+        onDone: done,
+        onError: (error) => {
+          if (finished) return;
+          setStatus('failed', error?.message || 'stream error');
+        },
+      });
+    })
+    .catch((error) => {
+      setStatus('failed', error?.message || 'run not found');
+    });
 
   return ref;
 }

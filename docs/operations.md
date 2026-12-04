@@ -46,7 +46,11 @@ back.
 - **Release check cache** — how long detected releases are reused.
 - **History retention** — how many days of host/stack samples stay in SQLite.
 - **Health verification timeout** — how long an update waits for containers and
-  loopback ports after a recreate.
+  their ports after a recreate. The default is five minutes because the check
+  now waits for the app inside the container to start listening, not just for
+  Docker to report it running; slow starters (Immich with a database
+  migration, n8n on a Pi) need that room. A container that enters a restart
+  loop fails immediately instead of waiting it out.
 - **Clean up images after a verified update** — once the health check passes,
   remove older tags of the image the update replaced (only tags no container
   references) and prune dangling layers. On by default. Everything it removes
@@ -273,9 +277,13 @@ snapshot repo files
   stack at a time, only when healthy and in sync, and applies a six-hour cooldown
   after a failure.
 - **Green means containers *and* ports.** Verify waits for every expected
-  container to be running/healthy, then opens one loopback TCP connection to
-  each published port. A closed port fails the update even when Docker health
-  is green; the run log names the failing `service:port`.
+  container to be running/healthy, then connects to each published port from
+  inside the container's own network. Docker's userland proxy answers a
+  published port the moment a container starts, so the container address is
+  what proves the app is actually listening — that is what stops an n8n update
+  reporting done while it is still migrating. A closed port fails the update
+  even when Docker health is green; the run log names the failing
+  `service:port`.
 - Immich's `IMMICH_VERSION` pair is collapsed into one env-pin update. Immich's
   Postgres/Redis are compatibility-managed only inside an Immich stack.
 - Compose-only rollback is automatic. Data rollback is not: use the profile's

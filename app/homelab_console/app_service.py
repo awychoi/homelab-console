@@ -28,7 +28,16 @@ class AppService:
         self.settings = settings or get_settings()
         self.hosts = HostStore(self.settings)
         self.store = Store(self.settings)
-        self.store.mark_interrupted_runs()
+        self.interrupted_runs = self.store.mark_interrupted_runs()
+        for row in self.interrupted_runs:
+            self.store.add_event(
+                "run",
+                "warning",
+                f"{row.get('kind') or 'run'} on {row.get('host') or 'the fleet'} was interrupted when the console closed",
+                host=str(row.get("host") or ""),
+                svc=str(row.get("svc") or ""),
+                run_id=str(row.get("id") or ""),
+            )
         self.releases = ReleaseService(self.settings)
         self.monitor = FleetMonitor(self.settings, self.hosts, self.store, self.releases)
         self.tasks = TaskManager(self.settings, self.store, self.hosts, self.monitor)

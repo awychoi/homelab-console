@@ -252,6 +252,89 @@ class PortProbeTests(unittest.TestCase):
         # reports rc 127 even when the port accepts connections.
         self.assertNotIn("bash -c /dev/tcp", captured["command"])
 
+    def test_container_address_is_probed_instead_of_the_published_port(self):
+        captured = {}
+
+        class Result:
+            stdout = "web:8080:OK\n"
+
+        def fake_shell(host, command, **kwargs):
+            captured["command"] = command
+            return Result()
+
+        with mock.patch.object(updates.remote, "remote_shell", side_effect=fake_shell):
+            probe = updates._port_probe(
+                mock.Mock(local=False),
+                [("web", "127.0.0.1:8080")],
+                {"web": "172.18.0.5"},
+                {"web": "8000"},
+            )
+        self.assertTrue(probe["ok"])
+        self.assertEqual(probe["in_container"], 1)
+        # The published port is answered by docker-proxy the instant a
+        # container starts; only the container address proves the app is up.
+        self.assertIn("exec 3<>/dev/tcp/172.18.0.5/8000", captured["command"])
+        self.assertNotIn("127.0.0.1/8080", captured["command"])
+
+    def test_host_network_container_falls_back_to_the_published_port(self):
+        captured = {}
+
+        class Result:
+            stdout = "web:8080:OK\n"
+
+        def fake_shell(host, command, **kwargs):
+            captured["command"] = command
+            return Result()
+
+        with mock.patch.object(updates.remote, "remote_shell", side_effect=fake_shell):
+            probe = updates._port_probe(
+                mock.Mock(local=False), [("web", "127.0.0.1:8080")], {}, {"web": "8000"}
+            )
+        self.assertEqual(probe["in_container"], 0)
+        self.assertIn("exec 3<>/dev/tcp/127.0.0.1/8080", captured["command"])
+
+    def test_service_ips_maps_each_service_to_its_container_address(self):
+        captured = {}
+
+        class Result:
+            stdout = "/app-web-1|172.18.0.5 \n/app-db-1|172.18.0.6 \n/app-netless-1| \n"
+
+        def fake_shell(host, command, **kwargs):
+            captured["command"] = command
+            return Result()
+
+        rows = [
+            {"Service": "web", "Name": "app-web-1"},
+            {"Service": "db", "Name": "app-db-1"},
+            {"Service": "netless", "Name": "app-netless-1"},
+        ]
+        with mock.patch.object(updates.remote, "remote_shell", side_effect=fake_shell):
+            ips = updates._service_ips(mock.Mock(local=False), rows)
+        self.assertEqual(ips, {"web": "172.18.0.5", "db": "172.18.0.6"})
+        self.assertIn("docker inspect", captured["command"])
+
+    def test_wait_healthy_returns_only_once_the_container_answers(self):
+        stack = mock.Mock()
+        stack.name = "app"
+        stack.service_names = ["web"]
+        spec = mock.Mock()
+        spec.name = "web"
+        spec.ports = [{"protocol": "tcp", "host_ip": "127.0.0.1", "host_port": "8080", "container_port": "8000"}]
+        stack.services = [spec]
+        rows = [{"Service": "web", "Name": "app-web-1", "State": "running", "Health": ""}]
+        with mock.patch.object(updates, "compose_ps", return_value=rows), mock.patch.object(
+            updates, "_service_ips", return_value={"web": "172.18.0.5"}
+        ), mock.patch.object(
+            updates, "_port_probe", return_value={"checked": 1, "ok": True, "failures": []}
+        ) as probe:
+            result = updates.wait_healthy(
+                mock.Mock(local=False), stack, "/opt/stacks", lambda _line: None, timeout=60
+            )
+        self.assertTrue(result["ok"])
+        _, _, service_ips, container_ports = probe.call_args.args
+        self.assertEqual(service_ips, {"web": "172.18.0.5"})
+        self.assertEqual(container_ports, {"web": "8000"})
+
     def test_probe_fragment_opens_a_live_socket(self):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
             server.bind(("127.0.0.1", 0))
@@ -281,6 +364,26 @@ class HealthGateTests(unittest.TestCase):
         self.assertIn("port probe failed", summary)
         self.assertIn("web:8080", summary)
 
+    def test_wait_healthy_fails_fast_on_a_restart_loop(self):
+        stack = mock.Mock()
+        stack.name = "app"
+        stack.service_names = ["web"]
+        stack.services = []
+        rows = [{"Service": "web", "Name": "app-web-1", "State": "restarting", "Health": ""}]
+        lines: list[str] = []
+        with mock.patch.object(updates, "compose_ps", return_value=rows), mock.patch.object(
+            updates, "_port_probe"
+        ) as probe, mock.patch.object(updates.time, "sleep") as sleep:
+            result = updates.wait_healthy(
+                mock.Mock(local=False), stack, "/opt/stacks", lines.append, timeout=300
+            )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["states"], {"web": "restarting"})
+        self.assertTrue(any("crashed: web=restarting" in line for line in lines))
+        # No point probing ports, and no point sleeping out the timeout.
+        probe.assert_not_called()
+        sleep.assert_not_called()
+
     def test_wait_healthy_reports_ports_after_containers_are_green(self):
         stack = mock.Mock()
         stack.name = "app"
@@ -290,6 +393,8 @@ class HealthGateTests(unittest.TestCase):
         lines: list[str] = []
         clock = iter([0.0, 0.0, 20.0, 20.0, 25.0])
         with mock.patch.object(updates, "compose_ps", return_value=rows), mock.patch.object(
+            updates, "_service_ips", return_value={}
+        ), mock.patch.object(
             updates,
             "_port_probe",
             return_value={"checked": 1, "ok": False, "failures": ["web:8080"]},

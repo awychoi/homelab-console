@@ -72,7 +72,9 @@ function paint(watch) {
     ? watch.phase || 'starting…'
     : watch.status === 'ok'
       ? 'complete'
-      : 'failed';
+      : watch.status === 'interrupted'
+        ? 'interrupted'
+        : 'failed';
   el.querySelector('.run-chip-action').textContent = running ? 'Follow' : 'Log';
   paintClock(watch);
 }
@@ -201,10 +203,10 @@ export function trackRun(ctx, runId, title = 'Run', options = {}) {
     ctx,
     runId,
     title: title || 'Run',
-    status: 'running',
+    status: options.status || 'running',
     phase: '',
     started: Number(options.started) || Date.now() / 1000,
-    endedAt: 0,
+    endedAt: Number(options.endedAt) || 0,
     finished: false,
     dismissed: false,
     inline,
@@ -227,6 +229,13 @@ export function trackRun(ctx, runId, title = 'Run', options = {}) {
     root().appendChild(watch.el);
     paint(watch);
     watch.ticker = setInterval(() => paintClock(watch), 1000);
+  }
+  if (options.static) {
+    // Nothing to stream: this run ended with the process that ran it.
+    if (watch.ticker) clearInterval(watch.ticker);
+    watch.ticker = null;
+    paintClock(watch);
+    return watch;
   }
   watch.closeStream = streamRun(runId, {
     onLines: (lines) => {
@@ -280,6 +289,36 @@ export function runForTarget(ctx, host, stack, service) {
 /** Open a run's live console. Used by the inline spinner and failed marker. */
 export function openRunLog(ctx, runId, title = 'Update') {
   runModal(ctx, runId, title, { quiet: true });
+}
+
+// Runs already adopted in this page, so a refresh of /api/state (which keeps
+// reporting the interruption for the life of the process) cannot stack chips.
+const adoptedInterrupted = new Set();
+
+/**
+ * Re-show the runs the previous console process left behind.
+ *
+ * A run lives in the console process, so quitting mid-run kills it.  The
+ * record and its log survive on disk; paint them as chips so the work that was
+ * cut off is visible instead of silently vanishing.
+ */
+export function adoptInterrupted(ctx, rows = []) {
+  for (const run of Array.isArray(rows) ? rows : []) {
+    if (!run?.id || adoptedInterrupted.has(run.id) || watches.has(run.id) || finishedRuns.has(run.id)) continue;
+    adoptedInterrupted.add(run.id);
+    const title = run.title || [run.kind, run.host].filter(Boolean).join(' on ') || 'Run';
+    const watch = trackRun(ctx, run.id, title, {
+      static: true,
+      status: 'interrupted',
+      started: run.started,
+      endedAt: run.finished,
+      announce: false,
+    });
+    if (watch && !watch.timer) {
+      // Long enough to notice on the next launch, not forever.
+      watch.timer = setTimeout(() => dismiss(watch), 30 * 60_000);
+    }
+  }
 }
 
 /**

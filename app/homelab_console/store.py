@@ -336,13 +336,30 @@ class Store:
             )
             self._conn.commit()
 
-    def mark_interrupted_runs(self) -> None:
+    def mark_interrupted_runs(self) -> list[dict[str, Any]]:
+        """Close out runs the previous process left behind, returning them.
+
+        A run lives in the console process, so quitting mid-run kills it.  The
+        rows are closed here and handed back so the UI can say which work was
+        cut off instead of losing it silently.
+        """
         with self._lock:
-            self._conn.execute(
-                "UPDATE runs SET status = 'interrupted', finished = ? WHERE status = 'running'",
-                (util.now_ts(),),
-            )
-            self._conn.commit()
+            rows = [
+                dict(row)
+                for row in self._conn.execute(
+                    "SELECT id, kind, host, svc, started FROM runs WHERE status = 'running' ORDER BY started"
+                ).fetchall()
+            ]
+            stamp = util.now_ts()
+            if rows:
+                self._conn.execute(
+                    "UPDATE runs SET status = 'interrupted', finished = ? WHERE status = 'running'",
+                    (stamp,),
+                )
+                self._conn.commit()
+            for row in rows:
+                row["finished"] = stamp
+        return rows
 
     def runs(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock:

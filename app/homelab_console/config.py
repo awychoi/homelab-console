@@ -256,7 +256,7 @@ DEFAULTS: dict[str, Any] = {
     "gitea_check_on_start": True,
     "repo_poll_interval_s": 10,
     "auto_update_enabled": False,
-    "health_timeout_s": 90,
+    "health_timeout_s": 300,
     "prune_images_after_update": True,
     "theme": "system",
     "check_releases_on_start": True,

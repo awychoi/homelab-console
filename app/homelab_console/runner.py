@@ -380,7 +380,7 @@ class TaskManager:
             run.emit(">> waiting for health")
             health = updates.wait_healthy(
                 host, stack, self.settings.remote_root, run.emit,
-                timeout=int(self.settings.get("health_timeout_s", 120)),
+                timeout=int(self.settings.get("health_timeout_s", 300)),
             )
             if not health.get("ok"):
                 self.store.add_event(
@@ -420,7 +420,7 @@ class TaskManager:
             if action in ("restart", "up"):
                 health = updates.wait_healthy(
                     host, stack, self.settings.remote_root, run.emit,
-                    timeout=int(self.settings.get("health_timeout_s", 120)),
+                    timeout=int(self.settings.get("health_timeout_s", 300)),
                 )
                 if not health.get("ok"):
                     raise stacks.StackError(f"containers not healthy after {action}: {updates.describe_health(health)}")
@@ -853,7 +853,7 @@ def _push_and_restart(settings, run: Run, host, host_alias: str, stack_name: str
     run.emit(">> waiting for health")
     health = updates.wait_healthy(
         host, stack, settings.remote_root, run.emit,
-        timeout=int(settings.get("health_timeout_s", 120)),
+        timeout=int(settings.get("health_timeout_s", 300)),
     )
     if not health.get("ok"):
         raise stacks.StackError(f"containers not healthy: {updates.describe_health(health)}")
