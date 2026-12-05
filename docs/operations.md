@@ -305,8 +305,9 @@ of a Pi's card Docker is holding and how much of it no container needs.
 
 - The host page has a **Docker storage** section: total size, images in use
   versus present, build cache, stopped containers, and the unused images
-  themselves (repository, tag, size, age). The fleet card shows a
-  **reclaimable** chip once a host has at least 500 MB to give back.
+  themselves (repository, tag, size, age). The fleet card shows a reclaimable
+  symbol once a host has at least 500 MB to give back: a layers icon with the
+  size next to it, its meaning in the tooltip.
 - **Reclaim space** opens a review dialog that pre-selects the unused images
   and lists build cache and stopped containers as separate opt-ins. Nothing is
   deleted until you press the button, and the run log is streamed like any

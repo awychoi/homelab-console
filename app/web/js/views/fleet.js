@@ -2,7 +2,7 @@ import * as ui from '../ui.js';
 import { openHostTerminal } from '../terminal.js';
 import {
   pageHead, statTile, emptyState, stateBanner,
-  tempTone, memTone, diskTone, loadTone, toneClass, bar, throttleChips, tailscaleChip, hostHref, stackHref,
+  tempTone, memTone, diskTone, loadTone, toneClass, bar, throttleChips, tailscaleChip, symbolChip, hostHref, stackHref,
 } from './common.js';
 
 const { esc, icon } = ui;
@@ -34,7 +34,13 @@ function hostCard(host) {
   // was too busy to answer and the number is the previous reading.
   const reclaimStale = Number(summary.storage_stale_s) || 0;
   const reclaimChip = reclaimable >= 1024 * 1024
-    ? `<a class="chip ${reclaimable >= 500 * 1024 * 1024 ? 'warn' : 'good'}" href="${hostHref(host.alias)}" title="Unused images, build cache and stopped containers${reclaimStale ? ` · last read ${reclaimStale}s ago` : ''}">${icon('layers', 11)} ${reclaimStale ? '~' : ''}${ui.bytes(reclaimable)} reclaimable</a>`
+    ? symbolChip({
+        iconName: 'layers',
+        tone: reclaimable >= 500 * 1024 * 1024 ? 'warn' : 'good',
+        value: `${reclaimStale ? '~' : ''}${ui.bytes(reclaimable)}`,
+        title: `${ui.bytes(reclaimable)} reclaimable · unused images, build cache and stopped containers${reclaimStale ? ` · last read ${reclaimStale}s ago` : ''}`,
+        href: hostHref(host.alias),
+      })
     : '';
   return `<div class="card host-card ${offline ? 'offline' : ''}">
     <div class="host-top">
@@ -66,9 +72,9 @@ function hostCard(host) {
       <div class="host-foot">
         <div class="host-tags">
           ${throttleChips(summary)}
-          ${summary.reboot_required ? '<span class="chip warn">reboot required</span>' : ''}
-          ${badCount ? `<span class="chip bad">${badCount} bad container${badCount === 1 ? '' : 's'}</span>` : ''}
-          ${updateCount ? `<a class="chip warn" href="#/updates">${icon('updates', 11)} ${updateCount} update${updateCount === 1 ? '' : 's'}</a>` : ''}
+          ${summary.reboot_required ? symbolChip({ iconName: 'power', tone: 'warn', title: 'Reboot required' }) : ''}
+          ${badCount ? symbolChip({ iconName: 'alert', tone: 'bad', value: String(badCount), title: `${badCount} container${badCount === 1 ? '' : 's'} need attention`, href: '#/services' }) : ''}
+          ${updateCount ? symbolChip({ iconName: 'updates', tone: 'warn', value: String(updateCount), title: `${updateCount} update${updateCount === 1 ? '' : 's'} available`, href: '#/updates' }) : ''}
           ${reclaimChip}
           ${tailscaleChip(summary)}
         </div>

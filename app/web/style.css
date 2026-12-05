@@ -509,6 +509,9 @@ button { cursor: pointer; }
 .chip.bad { color: var(--red); border-color: var(--border-bad); background: var(--red-dim); }
 .chip.info { color: var(--cyan); border-color: var(--border-info); background: var(--cyan-dim); }
 .chip svg { width: 11px; height: 11px; }
+.chip.symbol { min-width: 24px; padding: 0 6px; gap: 4px; justify-content: center; }
+.chip.symbol svg { width: 12px; height: 12px; }
+.chip-num { font-size: 10px; font-family: var(--mono); line-height: 1; }
 .chip-action { font: inherit; font-family: var(--mono); cursor: pointer; }
 .chip-action:hover { border-color: currentColor; filter: brightness(1.12); }
 .chip-action:active { transform: translateY(1px); }

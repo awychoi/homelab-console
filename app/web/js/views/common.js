@@ -127,22 +127,48 @@ export function bar(value, label, tone = '', note = '') {
   </div>`;
 }
 
+/** A pill that is only a symbol; the words live in its tooltip. */
+export function symbolChip({ iconName, tone = '', value = '', title = '', href = '' }) {
+  const tag = href ? 'a' : 'span';
+  const link = href ? ` href="${esc(href)}"` : ' role="img"';
+  const number = value === '' || value === null || value === undefined
+    ? ''
+    : `<span class="chip-num">${esc(value)}</span>`;
+  return `<${tag} class="chip symbol ${tone}"${link} title="${esc(title)}" aria-label="${esc(title)}">${icon(iconName, 12)}${number}</${tag}>`;
+}
+
 export function throttleChips(summary) {
   const throttled = summary?.throttled || {};
-  if (!throttled.supported) return '<span class="chip">throttle n/a</span>';
+  if (!throttled.supported) {
+    return symbolChip({ iconName: 'shield', title: 'This host does not report throttle flags' });
+  }
   if (throttled.now?.length) {
-    return throttled.now.map((flag) => `<span class="chip bad">${esc(flag)}</span>`).join('');
+    return symbolChip({
+      iconName: 'alert',
+      tone: 'bad',
+      title: `Throttling now: ${throttled.now.join(', ')}`,
+    });
   }
   if (throttled.since_boot?.length) {
-    return `<span class="chip warn">throttle event since boot</span>`;
+    return symbolChip({
+      iconName: 'alert',
+      tone: 'warn',
+      title: `Throttle event since boot: ${throttled.since_boot.join(', ')}`,
+    });
   }
-  return '<span class="chip good">no throttling</span>';
+  return symbolChip({ iconName: 'shield', tone: 'good', title: 'No under-voltage or thermal throttling' });
 }
 
 export function tailscaleChip(summary) {
   const tailscale = summary?.tailscale || {};
   if (!tailscale.installed) return '';
-  return `<span class="chip info" title="Tailscale ${esc(tailscale.version || '')}">${icon('network', 11)} ${esc(tailscale.ipv4 || tailscale.hostname || 'tailnet')}</span>`;
+  const address = tailscale.ipv4 || tailscale.hostname || 'tailnet';
+  const state = tailscale.online === false ? ' · offline' : '';
+  return symbolChip({
+    iconName: 'network',
+    tone: 'info',
+    title: `Tailscale ${address}${tailscale.version ? ` · v${tailscale.version}` : ''}${state}`,
+  });
 }
 
 export function safetyBadge(level) {
