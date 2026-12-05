@@ -313,6 +313,13 @@ degrades to `supported: false` on a host without Docker. Both calls use the
 JSON output; older Docker builds that lack `--format` on `system df` still
 yield the four totals from the plain table, just not the per-image list.
 
+The card names the filesystems Docker actually writes to — `data-root` from
+`docker info`, plus `/var/lib/containerd` when the containerd image store is in
+use — with that filesystem's used and free space. `docker system df` and every
+reclaim only cover Docker's own store, so on a host whose media lives on a
+separate mount (a NAS with its library on a RAID volume) reclaiming returns
+space to the OS disk, never to the data volume.
+
 `reclaimable` is Docker's own sum for images, build cache, stopped containers
 and unused volumes. The console reports the **volumes** part but never removes
 volumes, because an unused volume can hold data from a stack that was deleted.

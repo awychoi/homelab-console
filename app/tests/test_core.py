@@ -1562,6 +1562,13 @@ class DockerStorageTests(unittest.TestCase):
                 {"Names": "dead", "State": "exited", "Size": "2MB", "Image": "app/one:0.8"},
             ],
         },
+        "locations": [
+            {"path": "/var/lib/docker", "mount": "/", "source": "/dev/mmcblk0p2", "size": "470G",
+             "used": "28G", "avail": "423G", "percent": "7"},
+            {"path": "/var/lib/containerd", "mount": "/", "used": "28G", "avail": "423G"},
+            {"mount": "/no-path"},
+            "junk",
+        ],
         # `system df -v` shows one tag per image; this map carries all of them.
         "tags": {
             "sha256:aaa": ["app/one:1.0"],
@@ -1585,6 +1592,16 @@ class DockerStorageTests(unittest.TestCase):
         self.assertTrue(storage["unused_images"][1]["dangling"])
         self.assertEqual([item["name"] for item in storage["unused_volumes"]], ["stale"])
         self.assertEqual([item["name"] for item in storage["stopped_containers"]], ["dead"])
+
+    def test_store_locations_name_where_reclaim_frees_space(self):
+        storage = remote._storage(self.RAW)
+        self.assertEqual(
+            [item["path"] for item in storage["locations"]],
+            ["/var/lib/docker", "/var/lib/containerd"],
+        )
+        self.assertEqual(storage["locations"][0]["avail"], "423G")
+        # Entries without a path are dropped rather than rendering as blank.
+        self.assertTrue(all(item["path"] for item in storage["locations"]))
 
     def test_missing_docker_data_is_unsupported_not_an_error(self):
         storage = remote._storage({})

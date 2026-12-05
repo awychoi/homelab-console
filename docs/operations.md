@@ -321,6 +321,10 @@ of a Pi's card Docker is holding and how much of it no container needs.
 - **Volumes are shown but never removed.** An unused volume can hold data from
   a stack you removed, so the console reports it and leaves `docker volume rm`
   to you.
+- **It frees the disk Docker lives on, nothing else.** The card names the
+  filesystem(s) holding Docker's store (on a NAS with the containerd image
+  store that is usually `/var/lib/containerd` on the OS disk, not the RAID).
+  Reclaiming there returns space to that disk only.
 - This is the backlog tool. A normal update already removes older tags of the
   *same* repository it just moved past (Settings → **Clean up images after a
   verified update**); use **Reclaim space** for the accumulation across every

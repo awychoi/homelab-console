@@ -302,7 +302,34 @@ def docker_storage():
         if repository == "<none>" or tag == "<none>":
             continue
         tags.setdefault(image_id, []).append(f"{repository}:{tag}")
-    return {"types": types, "detail": detail if isinstance(detail, dict) else {}, "tags": tags}
+    return {"types": types, "detail": detail if isinstance(detail, dict) else {}, "tags": tags,
+            "locations": image_store()}
+
+def image_store():
+    """Which filesystems Docker actually writes to.
+
+    Reclaim only frees Docker's own store, so where that store lives decides
+    which disk gets the space back.  Docker 29 can keep images in containerd's
+    store instead of ``data-root``, which is a different path entirely.
+    """
+    root = run(["docker", "info", "--format", "{{.DockerRootDir}}"], timeout=10) or "/var/lib/docker"
+    driver = run(["docker", "info", "--format", "{{.Driver}} {{json .DriverStatus}}"], timeout=10)
+    paths = [root]
+    if "containerd" in driver and "/var/lib/containerd" not in paths:
+        paths.append("/var/lib/containerd")
+    rows = []
+    for path in paths:
+        if not os.path.isdir(path):
+            continue
+        lines = run(["df", "-P", "-h", path], timeout=8).splitlines()
+        if len(lines) < 2:
+            continue
+        parts = lines[-1].split()
+        if len(parts) < 6:
+            continue
+        rows.append({"path": path, "source": parts[0], "size": parts[1], "used": parts[2],
+                     "avail": parts[3], "percent": parts[4].rstrip("%"), "mount": " ".join(parts[5:])})
+    return rows
 
 def containers():
     ids = run(["docker", "ps", "-aq"], timeout=10).split()
@@ -565,6 +592,19 @@ def _storage(raw: dict[str, Any] | None) -> dict[str, Any]:
         "reclaimable": sum(item["reclaimable"] for item in types.values()),
         "total_size": sum(item["size"] for item in types.values()),
         "unused_images": unused_images,
+        "locations": [
+            {
+                "path": str(item.get("path") or ""),
+                "mount": str(item.get("mount") or ""),
+                "source": str(item.get("source") or ""),
+                "size": str(item.get("size") or ""),
+                "used": str(item.get("used") or ""),
+                "avail": str(item.get("avail") or ""),
+                "percent": str(item.get("percent") or ""),
+            }
+            for item in raw.get("locations") or []
+            if isinstance(item, dict) and item.get("path")
+        ],
         "unused_volumes": sorted((item for item in volumes if item["links"] == 0), key=lambda item: item["size"], reverse=True),
         "stopped_containers": stopped,
     }

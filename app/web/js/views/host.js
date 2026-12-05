@@ -54,6 +54,18 @@ export default {
     const generatedAt = Number(ctx.state?.generated_at) || 0;
     const storageAge = Number(storage.stale_s) || 0;
     const storageWhen = storageAge && generatedAt ? `last read ${ui.ago(generatedAt - storageAge)}` : '';
+    // Group paths by the filesystem they sit on: several Docker paths often
+    // share one disk, and the point is which disk reclaim gives space back to.
+    const storeMounts = [];
+    for (const location of storage.locations || []) {
+      const key = location.mount || location.path;
+      let group = storeMounts.find((item) => item.key === key);
+      if (!group) {
+        group = { key, mount: location.mount || location.path, used: location.used, avail: location.avail, paths: [] };
+        storeMounts.push(group);
+      }
+      group.paths.push(location.path);
+    }
     const activeReclaim = (ctx.state?.runs || []).find(
       (run) => run.kind === 'reclaim' && run.host === alias && run.status === 'running',
     );
@@ -209,6 +221,7 @@ export default {
               <div class="kv-row"><div class="kv-key">Containers</div><div class="kv-val">${stoppedBytes ? `<span class="text-warn mono">${ui.bytes(stoppedBytes)}</span> stopped` : '<span class="muted">all running</span>'}</div></div>
               <div class="kv-row"><div class="kv-key">Volumes</div><div class="kv-val">${unusedVolumes.length ? `${unusedVolumes.length} unused · kept` : '<span class="muted">all in use</span>'}</div></div>
             </div>
+            ${storeMounts.map((group) => `<div class="storage-note">Docker writes to <span class="mono">${esc(group.paths.join(', '))}</span> on <span class="mono">${esc(group.mount)}</span> · ${esc(group.used)} used, ${esc(group.avail)} free</div>`).join('')}
             ${unusedVolumes.length ? `<div class="storage-note">Unused volumes (${esc(unusedVolumes.map((volume) => volume.name).join(', '))}) are left alone: they can hold data a removed stack would still want.</div>` : ''}
             <div class="storage-note">Removing unused images only deletes local copies; the next deploy pulls them again.</div></div>
           </div>
