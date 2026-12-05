@@ -6,10 +6,6 @@ banner: docs/assets/screenshots/fleet.png
 banner_alt: Homelab Console fleet dashboard, status, and container counts.
 logo: docs/assets/workbench-logo.svg
 logo_light: docs/assets/workbench-logo-light.svg
-meta:
-  - label: How it started
-    value: I can never remember how or where I installed my self-hosted services, let alone when they were last updated and I definitely don't have the patience for a manual log. What started as a simple tracker slowly turned into a multi-purpose app.
-
 link:
   href: https://github.com/awychoi/homelab-console
 ---
