@@ -414,6 +414,26 @@ class FleetMonitor:
         memory = data.get("memory") or {}
         throttled = data.get("throttled") or {}
         storage = data.get("storage") or {}
+        # Every real filesystem, root first: the NAS needs its SD card *and*
+        # the NVMe mirror on the card, not one instead of the other.
+        disk_rows = []
+        for disk in disks:
+            mount = str(disk.get("mountpoint") or "")
+            if mount.startswith("/boot"):
+                continue
+            try:
+                row_pct = float(str(disk.get("percent", "")).replace("%", ""))
+            except ValueError:
+                row_pct = None
+            disk_rows.append(
+                {
+                    "mountpoint": mount or "/",
+                    "size": disk.get("size") or "",
+                    "used": disk.get("used") or "",
+                    "pct": row_pct,
+                }
+            )
+        disk_rows.sort(key=lambda row: (row["mountpoint"] != "/", -util.parse_size_bytes(row["size"])))
         # The volume worth showing first: the largest real filesystem.  On the
         # NAS that is the NVMe mirror, not the SD card the OS boots from.
         primary = max(
@@ -504,6 +524,7 @@ class FleetMonitor:
                 "cores": data.get("cpu_count"),
                 "cpu_model": data.get("cpu_model") or "",
                 "primary_disk": primary_disk,
+                "disks": disk_rows[:4],
                 "disk_pct": disk_pct,
                 "containers_running": running,
                 "containers_total": total,

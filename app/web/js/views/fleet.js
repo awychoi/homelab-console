@@ -18,11 +18,15 @@ function hostCard(host) {
   // Show the volume that matters: the NAS fills its NVMe mirror, not the SD
   // card it boots from, so "disk" follows the largest filesystem.
   const primary = summary.primary_disk || null;
-  const diskPct = primary?.pct ?? summary.disk_pct;
-  const diskName = primary?.mountpoint && primary.mountpoint !== '/'
-    ? String(primary.mountpoint).split('/').filter(Boolean).pop()
-    : 'disk';
   const cores = summary.cores || host.data?.cpu_count;
+  // Root first, then any data volume: the NAS has an SD card and an NVMe
+  // mirror, and both matter.
+  const volumes = (summary.disks || []).length
+    ? summary.disks
+    : primary ? [primary] : [];
+  const volumeLabel = (mount) => (mount && mount !== '/'
+    ? String(mount).split('/').filter(Boolean).pop()
+    : 'disk');
   const sparks = ui.sparkline(host.history_points || [], 'temp_c', {
     height: 26, color: 'var(--accent)', label: `CPU temperature for ${host.alias}, last 24 hours`,
   });
@@ -66,7 +70,7 @@ function hostCard(host) {
       ${sparks ? `<div class="host-spark">${sparks}</div>` : ''}
       <div class="bars">
         ${bar(memPct, 'mem', memTone(memPct), summary.mem_total ? ui.bytes(summary.mem_total) : '')}
-        ${bar(diskPct, diskName, diskTone(diskPct), primary?.size || '')}
+        ${volumes.map((volume) => bar(volume.pct, volumeLabel(volume.mountpoint), diskTone(volume.pct), volume.size)).join('')}
         ${bar(loadPct, 'cpu', loadTone(loadPct), cores ? `${cores} cores` : '')}
       </div>
       <div class="host-foot">

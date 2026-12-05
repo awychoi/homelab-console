@@ -120,7 +120,7 @@ export default {
             <div class="sep-line"></div>
             <div class="bars">
               ${bar(summary.mem_pct, 'mem', memTone(summary.mem_pct), summary.mem_total ? ui.bytes(summary.mem_total) : '')}
-              ${bar(primaryPct, primaryMount === '/' ? 'disk' : String(primaryMount).split('/').filter(Boolean).pop(), diskTone(primaryPct), primary?.size || '')}
+              ${(summary.disks || (primary ? [primary] : [])).map((volume) => bar(volume.pct, volume.mountpoint === '/' ? 'disk' : String(volume.mountpoint).split('/').filter(Boolean).pop(), diskTone(volume.pct), volume.size)).join('')}
               ${bar(loadPct, 'cpu', loadTone(loadPct), cores ? `${cores} cores` : '')}
             </div>
           </div>

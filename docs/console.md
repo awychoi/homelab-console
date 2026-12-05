@@ -286,11 +286,12 @@ rotatable: they must also change inside the database.
 - Hardware specs: board model, CPU model and core count (`lscpu`, falling back
   to the CPU part number), RAM and swap capacity, and architecture. The host
   page lists them as chips under the title and in the **System** card.
-- The fleet card and the storage tile follow the **largest non-boot
-  filesystem**, labelled with its mount. A NAS whose media lives on an NVMe
-  mirror therefore shows that volume, not the SD card the OS boots from;
-  `/boot` never wins. Capacity sits beside each bar (`mem · 8.4 GB`,
-  `raid · 916G`, `cpu · 4 cores`), and warnings still scan every mount.
+- Every real filesystem gets its own bar on the fleet card and the host page,
+  root first and then any data volume, labelled with its mount — a NAS shows
+  its SD card and its NVMe mirror side by side. `/boot` is never a volume. The
+  host page's storage tile headlines the largest of them, and warnings still
+  scan every mount. Capacity sits beside each reading (`905 MB`, `916G`,
+  `4 cores`).
 - Container state, Docker health, restart counts, OOM kills, image tags and
   digests, and the compose project they belong to.
 - Docker disk use from `docker system df`: total size, and the images, build

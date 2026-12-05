@@ -1100,6 +1100,19 @@ class PrimaryDiskTests(unittest.TestCase):
         # The root percentage still drives disk warnings.
         self.assertEqual(row["summary"]["disk_pct"], 7.0)
 
+    def test_every_real_volume_is_listed_root_first(self):
+        row = self._row([
+            {"mountpoint": "/boot/firmware", "size": "505M", "used": "69M", "percent": "14"},
+            {"mountpoint": "/mnt/raid", "size": "916G", "used": "438G", "percent": "48"},
+            {"mountpoint": "/", "size": "470G", "used": "28G", "percent": "7"},
+        ])
+        volumes = row["summary"]["disks"]
+        # Root comes first regardless of size, /boot is never a volume, and the
+        # NAS keeps both its SD card and its NVMe mirror.
+        self.assertEqual([item["mountpoint"] for item in volumes], ["/", "/mnt/raid"])
+        self.assertEqual([item["pct"] for item in volumes], [7.0, 48.0])
+        self.assertEqual(volumes[1]["size"], "916G")
+
     def test_a_plain_pi_keeps_root_and_ignores_boot(self):
         row = self._row([
             {"mountpoint": "/", "size": "59G", "used": "8.9G", "percent": "16"},
