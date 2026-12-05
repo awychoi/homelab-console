@@ -597,6 +597,9 @@ button { cursor: pointer; }
 .host-name a { color: inherit; }
 .host-name a:hover { color: var(--accent); text-decoration: none; }
 .host-meta { color: var(--dim); font-size: 11.5px; margin-top: 2px; }
+.host-line { display: inline-flex; align-items: center; gap: 5px; }
+.host-line svg { width: 11px; height: 11px; flex: none; opacity: .85; }
+.host-line.ts svg { color: var(--cyan); opacity: 1; }
 .host-role { color: var(--muted); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
 .host-actions { margin-left: auto; display: flex; gap: 5px; flex: none; }
 .host-stats { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 8px; padding: 4px 17px 12px; }

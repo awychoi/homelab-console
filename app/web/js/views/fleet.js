@@ -2,13 +2,14 @@ import * as ui from '../ui.js';
 import { openHostTerminal } from '../terminal.js';
 import {
   pageHead, statTile, emptyState, stateBanner,
-  tempTone, memTone, diskTone, loadTone, toneClass, bar, throttleChips, tailscaleChip, symbolChip, hostHref, stackHref,
+  tempTone, memTone, diskTone, loadTone, toneClass, bar, throttleChips, symbolChip, hostHref, stackHref,
 } from './common.js';
 
 const { esc, icon } = ui;
 
 function hostCard(host) {
   const summary = host.summary || {};
+  const tailscale = summary.tailscale || {};
   const offline = !host.online;
   const temp = summary.temp_c;
   const tempLabel = temp === null || temp === undefined ? '—' : `${Number(temp).toFixed(1)}°C`;
@@ -51,8 +52,8 @@ function hostCard(host) {
       <div class="status-dot ${offline ? 'bad' : host.status === 'degraded' ? 'warn' : 'ok'}"></div>
       <div class="host-id">
         <div class="host-name"><a href="${hostHref(host.alias)}">${esc(host.alias)}</a>${host.local ? '<span class="pill tiny neutral">local</span>' : ''}</div>
-        <div class="host-meta">${esc(host.address)}${host.port && host.port !== 22 ? `:${host.port}` : ''}${summary.hostname && summary.hostname !== host.alias ? ` · ${esc(summary.hostname)}` : ''}</div>
-        <div class="host-role">${esc(host.role || host.notes || summary.model || 'no role set')}</div>
+        <div class="host-meta"><span class="host-line">${icon('target', 11)} ${esc(host.address)}${host.port && host.port !== 22 ? `:${host.port}` : ''}${summary.hostname && summary.hostname !== host.alias ? ` · ${esc(summary.hostname)}` : ''}</span></div>
+        ${tailscale.installed && (tailscale.ipv4 || tailscale.hostname) ? `<div class="host-meta"><span class="host-line ts">${icon('network', 11)} ${esc(tailscale.ipv4 || tailscale.hostname)}</span></div>` : ''}
       </div>
       <div class="host-actions">
         <a class="btn ghost sm" href="${hostHref(host.alias)}">Open ${icon('chevron', 11)}</a>
@@ -80,7 +81,6 @@ function hostCard(host) {
           ${badCount ? symbolChip({ iconName: 'alert', tone: 'bad', value: String(badCount), title: `${badCount} container${badCount === 1 ? '' : 's'} need attention`, href: '#/services' }) : ''}
           ${updateCount ? symbolChip({ iconName: 'updates', tone: 'warn', value: String(updateCount), title: `${updateCount} update${updateCount === 1 ? '' : 's'} available`, href: '#/updates' }) : ''}
           ${reclaimChip}
-          ${tailscaleChip(summary)}
         </div>
         <span class="host-collected tiny dim mono">${esc(ui.ago(host.collected_at))}</span>
       </div>`}
