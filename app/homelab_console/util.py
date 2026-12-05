@@ -120,7 +120,8 @@ def human_duration(seconds: float | int | None) -> str:
     return f"{seconds}s"
 
 
-_SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kKmMgGtTpP]?)[iI]?[bB]\s*$")
+# "12.64GB (81%)" from docker, "916G" from df, "0" from either.
+_SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kKmMgGtTpP]?)[iI]?[bB]?\s*$")
 _SIZE_STEPS = {"": 0, "k": 1, "m": 2, "g": 3, "t": 4, "p": 5}
 
 

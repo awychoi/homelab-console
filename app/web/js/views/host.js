@@ -26,6 +26,11 @@ export default {
     const tailscale = summary.tailscale || {};
     const throttle = summary.throttled || {};
     const rootDisk = disks.find((disk) => disk.mountpoint === '/');
+    const primary = summary.primary_disk || null;
+    const primaryMount = primary?.mountpoint || '/';
+    const primaryPct = primary?.pct ?? summary.disk_pct;
+    const cores = summary.cores || data.cpu_count;
+    const swapTotal = Number(summary.mem_swap) || 0;
     const uptimePct = host.history?.uptime_pct;
     const actions = `
       <button class="btn ghost sm" data-action="test-host">${icon('wifi', 12)} Test SSH</button>
@@ -77,12 +82,18 @@ export default {
         badges: host.online ? (host.status === 'degraded' ? ui.pill('warn', 'degraded') : ui.pill('ok', 'online')) : ui.pill('bad', 'offline'),
       })}
       ${stateBanner(ctx)}
+      ${host.online ? `<div class="chips mb-2">
+        <span class="chip">${esc(summary.model || 'unknown board')}</span>
+        ${summary.cpu_model ? `<span class="chip">${esc(summary.cpu_model)}${cores ? ` × ${cores}` : ''}</span>` : cores ? `<span class="chip">${cores} cores</span>` : ''}
+        ${summary.mem_total ? `<span class="chip">${ui.bytes(summary.mem_total)} RAM</span>` : ''}
+        ${summary.arch ? `<span class="chip">${esc(summary.arch)}</span>` : ''}
+      </div>` : ''}
       ${!host.online ? `<div class="danger-box mb-2">${icon('alert')}<div><strong>SSH probe failed.</strong> ${esc(host.error || 'The host did not answer.')} ${host.history?.last_ts ? `Last seen ${esc(ui.ago(host.history.last_ts))}.` : ''}</div></div>` : ''}
       <div class="grid cols-4">
         ${statTile({ label: 'Uptime', value: summary.uptime || '—', sub: host.online ? `24h availability ${uptimePct === null || uptimePct === undefined ? 'collecting…' : `${uptimePct}%`}` : 'last seen ' + ui.ago(host.collected_at), iconName: 'clock', toneName: host.online ? 'ok' : 'warn' })}
         ${statTile({ label: 'CPU temperature', value: temp === null || temp === undefined ? '—' : `${Number(temp).toFixed(1)}°C`, sub: `${esc(summary.model || data.model || '')}`, iconName: 'thermo', toneName: tempTone(temp) || 'ok', valueTone: toneClass(tempTone(temp)) })}
         ${statTile({ label: 'Memory', value: ui.pct(summary.mem_pct), sub: `${ui.bytes(summary.mem_used)} of ${ui.bytes(summary.mem_total)} used`, iconName: 'memory', toneName: memTone(summary.mem_pct) || 'ok', valueTone: toneClass(memTone(summary.mem_pct)) })}
-        ${statTile({ label: 'Root disk', value: ui.pct(summary.disk_pct), sub: rootDisk?.size ? `${esc(rootDisk.used)} of ${esc(rootDisk.size)}` : 'no root mount', iconName: 'disk', toneName: diskTone(summary.disk_pct) || 'ok', valueTone: toneClass(diskTone(summary.disk_pct)) })}
+        ${statTile({ label: primaryMount === '/' ? 'Root disk' : 'Storage', value: ui.pct(primaryPct), sub: primary ? `${primaryMount === '/' ? '' : `${esc(primaryMount)} · `}${esc(primary.used)} of ${esc(primary.size)}` : rootDisk?.size ? `${esc(rootDisk.used)} of ${esc(rootDisk.size)}` : 'no root mount', iconName: 'disk', toneName: diskTone(primaryPct) || 'ok', valueTone: toneClass(diskTone(primaryPct)) })}
       </div>
 
       <div class="grid cols-2 section">
@@ -96,9 +107,9 @@ export default {
             <div class="legend"><span><i style="background:var(--accent)"></i>reachable</span><span><i style="background:var(--red)"></i>offline</span><span class="mono">${uptimePoints.length} samples</span></div>
             <div class="sep-line"></div>
             <div class="bars">
-              ${bar(summary.mem_pct, 'mem', memTone(summary.mem_pct))}
-              ${bar(summary.disk_pct, 'disk', diskTone(summary.disk_pct))}
-              ${bar(loadPct, 'cpu', loadTone(loadPct))}
+              ${bar(summary.mem_pct, 'mem', memTone(summary.mem_pct), summary.mem_total ? ui.bytes(summary.mem_total) : '')}
+              ${bar(primaryPct, primaryMount === '/' ? 'disk' : String(primaryMount).split('/').filter(Boolean).pop(), diskTone(primaryPct), primary?.size || '')}
+              ${bar(loadPct, 'cpu', loadTone(loadPct), cores ? `${cores} cores` : '')}
             </div>
           </div>
         </div>
@@ -167,6 +178,8 @@ export default {
           <div class="card-head"><div class="card-title">System</div><div class="card-sub">software and substrate</div></div>
           <div class="card-body"><div class="kv">
             <div class="kv-row"><div class="kv-key">Model</div><div class="kv-val">${esc(summary.model || '—')}</div></div>
+            <div class="kv-row"><div class="kv-key">CPU</div><div class="kv-val">${esc(summary.cpu_model || '—')}${cores ? ` · ${cores} cores` : ''}</div></div>
+            <div class="kv-row"><div class="kv-key">Memory</div><div class="kv-val">${summary.mem_total ? esc(ui.bytes(summary.mem_total)) : '—'}${swapTotal ? ` · ${esc(ui.bytes(swapTotal))} swap` : ''}</div></div>
             <div class="kv-row"><div class="kv-key">OS / kernel</div><div class="kv-val">${esc(summary.os || '—')}<br><span class="mono tiny">${esc(summary.kernel || '')} · ${esc(summary.arch || '')}</span></div></div>
             <div class="kv-row"><div class="kv-key">Docker / Compose</div><div class="kv-val mono">${esc(summary.docker_version || '—')} · ${esc(summary.compose_version || '—')}</div></div>
             <div class="kv-row"><div class="kv-key">Tailscale</div><div class="kv-val">${tailscale.installed ? `${esc(tailscale.hostname || '')} · <span class="mono">${esc(tailscale.ipv4 || '')}</span> · v${esc(tailscale.version || '')}` : '<span class="muted">not installed</span>'}</div></div>

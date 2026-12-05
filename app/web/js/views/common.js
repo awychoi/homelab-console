@@ -113,12 +113,13 @@ export function toneClass(tone) {
   return tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : '';
 }
 
-export function bar(value, label, tone = '') {
+export function bar(value, label, tone = '', note = '') {
   const safe = value === null || value === undefined ? 0 : Math.max(0, Math.min(100, Number(value)));
+  const reading = value === null || value === undefined ? '—' : `${Math.round(value)}%`;
   return `<div class="bar-row">
     <span class="bar-label">${esc(label)}</span>
     <div class="bar-track"><div class="bar-fill ${tone}" style="width:${safe}%"></div></div>
-    <span class="bar-value">${value === null || value === undefined ? '—' : `${Math.round(value)}%`}</span>
+    <span class="bar-value">${reading}${note ? `<span class="bar-note"> · ${esc(note)}</span>` : ''}</span>
   </div>`;
 }
 

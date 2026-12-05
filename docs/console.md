@@ -283,6 +283,14 @@ rotatable: they must also change inside the database.
 - Uptime, CPU temperature, throttling flags decoded from `vcgencmd
   get_throttled`, load, memory, disk, Docker/Compose versions, Tailscale
   identity, NTP, failed units, RAID state and listener ports.
+- Hardware specs: board model, CPU model and core count (`lscpu`, falling back
+  to the CPU part number), RAM and swap capacity, and architecture. The host
+  page lists them as chips under the title and in the **System** card.
+- The fleet card and the storage tile follow the **largest non-boot
+  filesystem**, labelled with its mount. A NAS whose media lives on an NVMe
+  mirror therefore shows that volume, not the SD card the OS boots from;
+  `/boot` never wins. Capacity sits beside each bar (`mem · 8.4 GB`,
+  `raid · 916G`, `cpu · 4 cores`), and warnings still scan every mount.
 - Container state, Docker health, restart counts, OOM kills, image tags and
   digests, and the compose project they belong to.
 - Docker disk use from `docker system df`: total size, and the images, build

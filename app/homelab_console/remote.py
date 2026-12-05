@@ -87,6 +87,24 @@ def model():
                 return parts[1].strip()
     return ""
 
+ARM_PARTS = {
+    "0xd03": "Cortex-A53", "0xd07": "Cortex-A57", "0xd08": "Cortex-A72",
+    "0xd09": "Cortex-A73", "0xd0a": "Cortex-A75", "0xd0b": "Cortex-A76",
+    "0xd0c": "Neoverse-N1", "0xd40": "Neoverse-V1", "0xd49": "Neoverse-N2",
+}
+
+def cpu_model():
+    for line in run(["lscpu"], timeout=8).splitlines():
+        if line.lower().startswith("model name"):
+            value = line.split(":", 1)[-1].strip()
+            if value:
+                return value
+    # Older images have no lscpu entry; the part number still names the core.
+    for line in read("/proc/cpuinfo", 16000).splitlines():
+        if line.lower().startswith("cpu part"):
+            return ARM_PARTS.get(line.split(":", 1)[-1].strip().lower(), "")
+    return ""
+
 def temperature():
     value = run(["vcgencmd", "measure_temp"], timeout=5)
     match = re.search(r"([0-9]+(?:\.[0-9]+)?)", value)
@@ -407,6 +425,7 @@ print(json.dumps({
     "kernel": run(["uname", "-r"], timeout=4),
     "arch": run(["uname", "-m"], timeout=4),
     "model": model(),
+    "cpu_model": cpu_model(),
     "cpu_count": os.cpu_count(),
     "uptime_s": round(uptime_seconds() or 0, 1),
     "load": load,
@@ -673,6 +692,7 @@ def _collect_local(host: Host) -> dict[str, Any]:
         ),
         "arch": platform.machine(),
         "model": "Mac (controller)",
+        "cpu_model": platform.processor() or "",
         "kernel": platform.release(),
         "uptime_s": round(_mac_uptime(), 1),
         "load": list(os.getloadavg()),

@@ -1071,6 +1071,44 @@ class RunMetadataTests(unittest.TestCase):
         self.assertEqual(row["svc"], "demo")
 
 
+class PrimaryDiskTests(unittest.TestCase):
+    """The card should follow the volume people mean, not always "/"."""
+
+    def setUp(self):
+        self.monitor = FleetMonitor(
+            unittest.mock.MagicMock(),
+            unittest.mock.MagicMock(),
+            unittest.mock.MagicMock(),
+            unittest.mock.MagicMock(),
+        )
+
+    def _row(self, disks):
+        host = Host(alias="nas", address="192.0.2.10")
+        snap = {"online": True, "data": {"disks": disks, "containers": [], "model": "Raspberry Pi 5"}}
+        return self.monitor._host_row(host, snap, [])
+
+    def test_largest_non_boot_filesystem_wins(self):
+        row = self._row([
+            {"mountpoint": "/", "size": "470G", "used": "28G", "percent": "7"},
+            {"mountpoint": "/boot/firmware", "size": "505M", "used": "69M", "percent": "14"},
+            {"mountpoint": "/mnt/raid", "size": "916G", "used": "438G", "percent": "48"},
+        ])
+        primary = row["summary"]["primary_disk"]
+        self.assertEqual(primary["mountpoint"], "/mnt/raid")
+        self.assertEqual(primary["pct"], 48.0)
+        self.assertEqual(primary["size"], "916G")
+        # The root percentage still drives disk warnings.
+        self.assertEqual(row["summary"]["disk_pct"], 7.0)
+
+    def test_a_plain_pi_keeps_root_and_ignores_boot(self):
+        row = self._row([
+            {"mountpoint": "/", "size": "59G", "used": "8.9G", "percent": "16"},
+            {"mountpoint": "/boot/firmware", "size": "510M", "used": "68M", "percent": "14"},
+        ])
+        self.assertEqual(row["summary"]["primary_disk"]["mountpoint"], "/")
+        self.assertEqual(row["summary"]["primary_disk"]["pct"], 16.0)
+
+
 class InterruptedRunTests(unittest.TestCase):
     """Quitting mid-run must leave a record, not a run stuck on "running"."""
 
@@ -1580,6 +1618,9 @@ class UtilTests(unittest.TestCase):
         self.assertEqual(util.parse_size_bytes("7.632kB"), round(7.632 * 1024))
         # The percentage Docker appends is presentation, not a multiplier.
         self.assertEqual(util.parse_size_bytes("12.64GB (81%)"), round(12.64 * 1024 ** 3))
+        # df -h omits the "B"; the same parser handles both spellings.
+        self.assertEqual(util.parse_size_bytes("916G"), 916 * 1024 ** 3)
+        self.assertEqual(util.parse_size_bytes("505M"), 505 * 1024 ** 2)
         self.assertEqual(util.parse_size_bytes("N/A"), 0)
         self.assertEqual(util.parse_size_bytes(None), 0)
         self.assertEqual(util.parse_size_bytes("garbage"), 0)

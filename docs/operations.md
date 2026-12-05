@@ -42,6 +42,12 @@ back.
 
 ### Collection and updates
 
+Each poll also reads the board model, CPU model and cores (`lscpu`), RAM and
+swap capacity, and every mounted filesystem. The fleet card and the storage
+tile headline the largest non-boot mount, so a NAS shows its NVMe mirror rather
+than the SD card holding the OS; the full mount table is on the host page, and
+disk warnings still cover every mount.
+
 - **Telemetry poll interval** — how often the SSH fleet probe runs.
 - **Release check cache** — how long detected releases are reused.
 - **History retention** — how many days of host/stack samples stay in SQLite.
