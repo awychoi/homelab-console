@@ -608,7 +608,11 @@ button { cursor: pointer; }
 .temp-warm { color: var(--amber); }
 .temp-cool { color: var(--accent); }
 
-.bars { padding: 2px 17px 12px; display: flex; flex-direction: column; gap: 7px; }
+.bars { padding: 2px 17px 12px; display: grid; grid-template-columns: 42px 1fr max-content;
+  align-items: center; column-gap: 9px; row-gap: 7px; }
+/* Share the parent's columns so every track is the same length and every
+   reading sits in one right-aligned column, whatever the note says. */
+.bars .bar-row { display: contents; }
 .bar-row { display: grid; grid-template-columns: 42px 1fr auto; align-items: center; gap: 9px; }
 .bar-label { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
