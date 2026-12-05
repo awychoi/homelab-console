@@ -116,10 +116,14 @@ export function toneClass(tone) {
 export function bar(value, label, tone = '', note = '') {
   const safe = value === null || value === undefined ? 0 : Math.max(0, Math.min(100, Number(value)));
   const reading = value === null || value === undefined ? '—' : `${Math.round(value)}%`;
+  // Four cells, always: the percentage right-aligned in its own column and the
+  // note left-aligned in the next, so every reading lines up and starts at the
+  // same place whatever its length.
   return `<div class="bar-row">
     <span class="bar-label">${esc(label)}</span>
     <div class="bar-track"><div class="bar-fill ${tone}" style="width:${safe}%"></div></div>
-    <span class="bar-value">${reading}${note ? `<span class="bar-note"> · ${esc(note)}</span>` : ''}</span>
+    <span class="bar-pct">${reading}</span>
+    <span class="bar-note">${note ? `· ${esc(note)}` : ''}</span>
   </div>`;
 }
 
