@@ -179,18 +179,11 @@ export default {
     const hottest = tempValues.length ? Math.max(...tempValues) : null;
     const hottestHost = hottest === null ? null : hosts.find((host) => host.summary?.temp_c === hottest);
     const attentionList = attentionItems(ctx);
-    const containerWord = summary.containers_running === 1 ? 'container' : 'containers';
-    const updateWord = summary.updates_available === 1 ? 'update' : 'updates';
-    const reclaimTotal = hosts.reduce((sum, host) => sum + (Number(host.summary?.storage_reclaimable) || 0), 0);
-    const reclaimPart = reclaimTotal >= 1024 * 1024
-      ? `<span class="dot">·</span><strong>${ui.bytes(reclaimTotal)}</strong> reclaimable`
-      : '';
     const actions = `
       <a class="btn ghost sm" href="#/services">${icon('services', 12)} Stacks</a>`;
     return `
       ${pageHead({
         title: 'Fleet',
-        subtitle: `<strong>${summary.hosts_online}/${summary.hosts_total}</strong> nodes online<span class="dot">·</span><strong>${summary.containers_running}</strong> ${containerWord} running<span class="dot">·</span><strong>${summary.updates_available || 0}</strong> ${updateWord} available${reclaimPart}`,
         actions,
         badges: summary.hosts_offline?.length ? ui.pill('bad', `${summary.hosts_offline.length} offline`) : ui.pill('ok', 'all reachable'),
       })}
