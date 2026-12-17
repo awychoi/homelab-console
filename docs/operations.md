@@ -279,6 +279,11 @@ snapshot repo files
   clicking the spinner opens the live console. Start and completion toast
   notifications are suppressed, so streaming output cannot stack popups. A
   failed run leaves a clickable alert marker on the row.
+  The new pin is written before the pull starts, so the next fleet poll can
+  mark the target as current and clear its actions. That must not remove the
+  row: the Updates table keeps the target and its spinner until the run is
+  actually done, and the stack page's Pins & releases table keeps the same
+  inline control.
 
 - **Pins & releases** on the stack page shows the repo pin, running image and
   latest candidate. Docker Hub candidates are matched to the host's CPU

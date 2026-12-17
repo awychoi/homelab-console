@@ -641,7 +641,12 @@ snapshot repo files
 - While a single update runs, its row carries a spinner beside the disabled
   action button. Click the spinner to review the live console; there is no
   background chip or completion toast for update runs. A failed run leaves an
-  alert marker on the row so the log is one click away.
+  alert marker on the row so the log is one click away. The pin is written
+  before the pull finishes, so the very next state poll can mark the target
+  as current and clear its actions; the row and spinner stay in the table
+  until the tracker dismisses them after the run (and the stack page's pin
+  table keeps the same control). The progress does not disappear just
+  because the desired pin now matches.
 - **Data volumes are never backed up automatically.** The UI states what to
   snapshot; compose files are what roll back automatically.
 

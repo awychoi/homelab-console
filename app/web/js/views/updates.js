@@ -21,6 +21,10 @@ function policyFor(ctx, host, stack) {
   return (ctx.state?.policies || []).find((policy) => policy.host === host && policy.svc === stack) || null;
 }
 
+function targetKey(target) {
+  return `${target.host}/${target.stack}/${target.service || ''}`;
+}
+
 function policySelect(ctx, target) {
   const policy = policyFor(ctx, target.host, target.stack);
   const mode = policy?.mode || 'off';
@@ -53,16 +57,19 @@ function inlineRunControl(run) {
 
 function actionButtons(ctx, target) {
   const actions = target.actions || [];
-  if (!actions.length) return '';
-  const primary = actions[0];
-  const label = (target.action_labels || {})[primary] || primary;
-  const extra = actions.slice(1);
   const run = runForTarget(ctx, target.host, target.stack, target.service);
+  // The pin is written before the pull starts, so the next fleet poll sees
+  // the target as up to date and drops its action buttons. Keep the row and
+  // its inline run control until the tracker dismisses it after the run ends.
+  if (!actions.length && !run) return '';
+  const primary = actions[0] || '';
+  const label = primary ? (target.action_labels || {})[primary] || primary : '';
+  const extra = actions.slice(1);
   const busy = run?.status === 'running';
   const busyTitle = busy ? 'This update is already running — open the spinner to follow it.' : '';
   return `<div class="btn-group">
     ${inlineRunControl(run)}
-    <button class="btn ${primary === 'update' ? 'primary' : ''} sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(primary)}"${busy ? ' disabled' : ''}${busyTitle ? ` title="${esc(busyTitle)}"` : ''}>${esc(label)}</button>
+    ${primary ? `<button class="btn ${primary === 'update' ? 'primary' : ''} sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(primary)}"${busy ? ' disabled' : ''}${busyTitle ? ` title="${esc(busyTitle)}"` : ''}>${esc(label)}</button>` : ''}
     ${extra.map((action) => `<button class="btn ghost sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(action)}"${busy ? ' disabled' : ''}${busyTitle ? ` title="${esc(busyTitle)}"` : ''}>${esc((target.action_labels || {})[action] || action)}</button>`).join('')}
   </div>`;
 }
@@ -111,13 +118,21 @@ function contentHtml(ctx) {
   const autoEnabled = state?.auto_update_enabled;
   const autoPolicies = (state?.policies || []).filter((policy) => policy.mode === 'auto');
   const managedOpen = detailsOpen(ctx);
-  const actionable = targets.filter((target) => target.actions?.length);
+  const inlineKeys = new Set(
+    targets
+      .filter((target) => runForTarget(ctx, target.host, target.stack, target.service))
+      .map(targetKey),
+  );
+  const actionable = targets.filter((target) => target.actions?.length || inlineKeys.has(targetKey(target)));
   const filters = [
     ['all', 'All hosts'],
     ...(ctx.bootstrap?.hosts || []).filter((host) => !host.local || targets.some((target) => target.host === host.alias)).map((host) => [host.alias, host.alias]),
   ];
   const visible = actionable.filter((target) => filter.host === 'all' || target.host === filter.host);
-  const upToDate = targets.filter((target) => !target.actions?.length && !['check-failed'].includes(target.status));
+  const upToDate = targets.filter((target) =>
+    !target.actions?.length
+    && !inlineKeys.has(targetKey(target))
+    && !['check-failed'].includes(target.status));
   const failed = targets.filter((target) => target.status === 'check-failed');
   const platformLimited = targets.filter((target) => target.platform_limited && (filter.host === 'all' || target.host === filter.host));
   const platformSummary = platformLimited

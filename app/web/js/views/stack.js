@@ -50,10 +50,14 @@ function setSelectedFile(ctx, host, name, path) {
 }
 
 function targetAction(ctx, host, name, target) {
-  if (!target.actions?.length) return '';
-  const shortLabels = { update: 'Update', 'pin-latest': 'Pin latest', 'pin-digest': 'Pin digest' };
-  const action = target.actions[0];
+  const actions = target.actions || [];
   const run = runForTarget(ctx, host, name, target.service);
+  // The repo pin changes before the run finishes. The next state poll marks
+  // the target as current and clears its actions; keep the inline run control
+  // (and its progress spinner) in the pin row until the run is really over.
+  if (!actions.length && !run) return '';
+  const shortLabels = { update: 'Update', 'pin-latest': 'Pin latest', 'pin-digest': 'Pin digest' };
+  const action = actions[0];
   const running = run?.status === 'running';
   const failed = Boolean(run) && !running && run.status !== 'ok';
   const label = running
@@ -66,7 +70,10 @@ function targetAction(ctx, host, name, target) {
   const control = run
     ? `<button class="btn ghost icon sm run-inline ${running ? '' : failed ? 'failed' : 'done'}" type="button" data-run-log="${esc(run.runId)}" data-run-title="${esc(run.title)}" title="${esc(label)}" aria-label="${esc(label)}">${running ? '<span class="spinner sm" aria-hidden="true"></span>' : icon(failed ? 'alert' : 'check', 12)}</button>`
     : '';
-  return `<div class="btn-group">${control}<button class="btn ghost sm" data-update-target="${esc(target.service)}"${running ? ' disabled' : ''}${running ? ` title="${esc(label)}"` : ''}>${icon('updates', 12)} ${esc(shortLabels[action] || action)}</button></div>`;
+  const actionButton = actions.length
+    ? `<button class="btn ghost sm" data-update-target="${esc(target.service)}"${running ? ' disabled' : ''}${running ? ` title="${esc(label)}"` : ''}>${icon('updates', 12)} ${esc(shortLabels[action] || action)}</button>`
+    : '';
+  return `<div class="btn-group">${control}${actionButton}</div>`;
 }
 
 function pinsTable(ctx, host, name, detail) {
