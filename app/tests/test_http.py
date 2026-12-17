@@ -592,6 +592,16 @@ class ServiceMetadataApiTests(unittest.TestCase):
         self.assertEqual(payload["profile"]["safety"]["level"], "critical")
         self.assertEqual(payload["targets"][0]["safety"]["level"], "critical")
 
+    def test_a_busy_host_is_a_conflict_not_a_server_error(self):
+        self.app.tasks.lifecycle = mock.MagicMock(
+            side_effect=RunError("a run is already active for pi-a: busy-run")
+        )
+        status, payload = self.request(
+            "POST", "/api/stacks/pi-a/app/lifecycle", {"action": "restart"}
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("already active", payload["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

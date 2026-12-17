@@ -260,6 +260,7 @@ def run_streamed(
     *,
     on_line: Callable[[str], None],
     timeout: float = 30,
+    idle_timeout: float | None = None,
     env: dict[str, str] | None = None,
     cwd: str | Path | None = None,
     heartbeat: float | None = 20.0,
@@ -276,6 +277,13 @@ def run_streamed(
     When the child is quiet for ``heartbeat`` seconds, ``on_heartbeat`` gets the
     elapsed seconds so the caller can log a sign of life.  ``on_line`` and
     ``on_heartbeat`` run on the calling thread.
+
+    ``timeout`` is the absolute wall-clock ceiling.  ``idle_timeout`` is a
+    separate *no-output* window: every line the command prints resets it.  A
+    slow Pi pull can therefore run well past an old fixed budget while Docker
+    is still making progress, while a genuinely stalled command is stopped
+    promptly.  Either kind of expiry returns rc 124 with the reason in
+    ``stderr``.
     """
     merged_env = {**child_env(), **(env or {})}
     try:
@@ -324,24 +332,37 @@ def run_streamed(
 
     started = time.monotonic()
     deadline = started + timeout if timeout and timeout > 0 else None
-    timed_out = False
+    idle_deadline = (
+        started + idle_timeout if idle_timeout and idle_timeout > 0 else None
+    )
+    timed_out_detail = ""
     try:
         while True:
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                timed_out_detail = f"timed out after {timeout}s"
+                proc.kill()
+                break
+            if idle_deadline is not None and now >= idle_deadline:
+                timed_out_detail = f"no output for {idle_timeout}s"
+                proc.kill()
+                break
             wait = heartbeat if heartbeat else 0.5
-            if deadline is not None:
-                wait = min(wait, max(0.05, deadline - time.monotonic()))
+            next_deadline = deadline
+            if idle_deadline is not None and (next_deadline is None or idle_deadline < next_deadline):
+                next_deadline = idle_deadline
+            if next_deadline is not None:
+                wait = min(wait, max(0.05, next_deadline - now))
             try:
                 item = events.get(timeout=max(0.05, wait))
             except queue.Empty:
-                if deadline is not None and time.monotonic() >= deadline:
-                    timed_out = True
-                    proc.kill()
-                    break
                 if on_heartbeat and heartbeat:
                     on_heartbeat(time.monotonic() - started)
                 continue
             if item is None:
                 break
+            if idle_timeout and idle_timeout > 0:
+                idle_deadline = time.monotonic() + idle_timeout
             line = item[:_STREAM_LINE_LIMIT]
             collected.append(line)
             on_line(line)
@@ -353,10 +374,9 @@ def run_streamed(
             except OSError:
                 pass
 
-    detail = ""
-    if timed_out:
+    detail = timed_out_detail
+    if detail:
         returncode = 124
-        detail = f"timed out after {timeout}s"
     return subprocess.CompletedProcess(cmd, returncode, "\n".join(collected), detail)
 
 

@@ -607,6 +607,19 @@ snapshot repo files
   immediately (`exec 3<>/dev/tcp/...`), so a container that is "healthy" while
   its port is closed fails verification — and the run log names the exact
   `service:port` under `ports failing:`.
+- **A slow pull is not a failed pull.** The pull budget is a no-output
+  window: every line of Docker progress resets the ten-minute quiet timer, and
+  a one-hour ceiling stops a pull that never ends. Recreate gets a five-minute
+  quiet window and 30-minute ceiling. The old fixed ten-minute wall clock
+  could cancel an n8n pull while it was still extracting.
+- **Docker work is exclusive per host.** One update, deploy, lifecycle
+  action, rollback, rotation or reclaim may run on a host at a time; another
+  start gets a 409 conflict with the active run id. Stacks on the same host
+  share a Docker daemon, and the image cleanup after a successful update
+  (`docker image rm` and `docker image prune -f`) must never overlap another
+  stack's pull: containerd can otherwise fail its layer commit with
+  `rename … no such file or directory`. Different hosts, and read-only work,
+  are unaffected.
 - **The probe goes to the container, not the proxy.** Docker's userland proxy
   answers a published port as soon as the container starts, so a loopback
   connect proves nothing about the process inside; n8n reported "complete" a

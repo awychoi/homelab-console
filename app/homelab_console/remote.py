@@ -992,6 +992,7 @@ def remote_shell_streamed(
     *,
     on_line,
     timeout: float = 600,
+    idle_timeout: float | None = None,
     heartbeat: float | None = 20.0,
     on_heartbeat=None,
     key: Path | None = None,
@@ -1007,6 +1008,7 @@ def remote_shell_streamed(
         argv,
         on_line=on_line,
         timeout=timeout,
+        idle_timeout=idle_timeout,
         heartbeat=heartbeat,
         on_heartbeat=on_heartbeat,
     )

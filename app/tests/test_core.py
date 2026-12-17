@@ -29,7 +29,7 @@ from homelab_console.config import Settings, ensure_workspace, reset_settings  #
 from homelab_console.hosts import Host, HostError, HostStore, upsert_ssh_config, validate_user  # noqa: E402
 from homelab_console.monitor import STORAGE_CARRY_S, FleetMonitor  # noqa: E402
 from homelab_console.store import Store  # noqa: E402
-from homelab_console.runner import Run, TaskManager  # noqa: E402
+from homelab_console.runner import Run, RunError, TaskManager  # noqa: E402
 
 COMPOSE = """name: demo
 
@@ -1245,6 +1245,42 @@ class ReclaimRunTests(unittest.TestCase):
         self.assertEqual(run.status, "failed")
         self.assertIn("nothing to reclaim", run.error)
         shell.assert_not_called()
+
+
+class HostExclusiveRunTests(unittest.TestCase):
+    """Docker state is daemon-wide: one mutation at a time per host."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.settings = make_repo(Path(self.tmp.name))
+        self.monitor = type("Monitor", (), {
+            "state": lambda _self: {},
+            "request_refresh": lambda _self: None,
+        })()
+        self.manager = TaskManager(
+            self.settings,
+            unittest.mock.MagicMock(),
+            HostStore(self.settings),
+            self.monitor,
+        )
+        self.busy = Run(
+            id="busy-run", kind="update", host="pi3", svc="searxng",
+            title="update pi3/searxng",
+        )
+        self.manager.runs[self.busy.id] = self.busy
+
+    def test_an_active_run_on_a_host_blocks_every_other_stack_there(self):
+        # Same-host, different stack used to be allowed even though the
+        # post-update image cleanup prunes the shared containerd store.
+        self.assertIs(self.manager.active_for("pi3", "demo"), self.busy)
+        with self.assertRaises(RunError) as caught:
+            self.manager.update("pi3", "demo", "web", "update")
+        self.assertIn("already active", str(caught.exception))
+        self.assertIn("pi3", str(caught.exception))
+
+    def test_other_hosts_are_not_blocked(self):
+        self.assertIsNone(self.manager.active_for("pi4", "n8n"))
 
 
 class BulkQueueTests(unittest.TestCase):

@@ -93,6 +93,67 @@ class RunStreamedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 124)
         self.assertIn("timed out after", result.stderr)
 
+    def test_each_output_line_resets_the_idle_timeout(self):
+        """A pull that keeps printing progress is not failed for being slow."""
+        lines: list[str] = []
+        result = util.run_streamed(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                "import time\n"
+                "for i in range(8):\n"
+                "    print('layer', i, flush=True)\n"
+                "    time.sleep(0.1)\n",
+            ],
+            on_line=lines.append,
+            timeout=10,
+            idle_timeout=0.4,
+            heartbeat=None,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(lines), 8)
+
+    def test_idle_timeout_stops_a_stalled_child_and_says_why(self):
+        result = util.run_streamed(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                "import time\nprint('downloading', flush=True)\ntime.sleep(5)\n",
+            ],
+            on_line=lambda _text: None,
+            timeout=10,
+            idle_timeout=0.3,
+            heartbeat=0.1,
+            on_heartbeat=lambda _seconds: None,
+        )
+
+        self.assertEqual(result.returncode, 124)
+        self.assertIn("no output for 0.3s", result.stderr)
+
+    def test_absolute_timeout_still_caps_a_child_that_never_stops_printing(self):
+        result = util.run_streamed(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                "import time\n"
+                "while True:\n"
+                "    print('progress', flush=True)\n"
+                "    time.sleep(0.02)\n",
+            ],
+            on_line=lambda _text: None,
+            timeout=0.4,
+            idle_timeout=5,
+            heartbeat=0.1,
+            on_heartbeat=lambda _seconds: None,
+        )
+
+        self.assertEqual(result.returncode, 124)
+        self.assertIn("timed out after 0.4s", result.stderr)
+
 
 class ImageRepositoryTests(unittest.TestCase):
     def test_tag_is_stripped(self):
@@ -167,6 +228,32 @@ class CleanupSettingTests(unittest.TestCase):
         from homelab_console.config import DEFAULTS
 
         self.assertIs(DEFAULTS["prune_images_after_update"], True)
+
+
+class PullBudgetTests(unittest.TestCase):
+    def test_update_pull_gets_a_quiet_window_and_a_long_ceiling(self):
+        calls = []
+
+        def fake_stream_step(host, command, log, *, label, timeout, idle_timeout=None):
+            calls.append((label, timeout, idle_timeout))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        stack = mock.Mock()
+        stack.name = "n8n"
+        with mock.patch.object(updates, "_stream_step", side_effect=fake_stream_step):
+            updates._compose_recreate(
+                mock.Mock(), stack, "/opt/stacks", ["n8n", "n8n-runner"], lambda _line: None
+            )
+
+        self.assertEqual([call[0] for call in calls], ["pulling image", "recreating containers"])
+        pull_label, pull_timeout, pull_idle = calls[0]
+        self.assertEqual(pull_idle, updates.PULL_IDLE_TIMEOUT_S)
+        # The old fixed 600s wall clock could not finish an n8n pull that
+        # was still extracting.  The ceiling must be comfortably above it.
+        self.assertGreater(pull_timeout, 600)
+        self.assertGreater(pull_timeout, pull_idle)
+        _, recreate_timeout, recreate_idle = calls[1]
+        self.assertGreater(recreate_timeout, recreate_idle)
 
 
 if __name__ == "__main__":

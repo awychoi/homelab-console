@@ -256,6 +256,18 @@ snapshot repo files
   elapsed time every 20 seconds while Docker is quiet, so a multi-minute image
   pull is visibly progressing instead of looking hung. The log is never
   buffered to the end of the command.
+- **Progress, not a stopwatch, decides a pull is alive.** A pull has a
+  ten-minute quiet window that every Docker progress line resets, with a
+  one-hour ceiling as a backstop (recreate: a five-minute quiet window and a
+  30-minute ceiling). A normal n8n pull can take close to ten minutes on a
+  Pi; it must not be rolled back for still extracting. Only a pull that goes
+  silent is stopped, and the log gives the reason.
+- **One Docker operation at a time per host.** Starting an update, deploy,
+  lifecycle action, rollback, rotation or reclaim while one of those is
+  running on the same host is refused with a conflict; wait for it to finish.
+  The stacks share one Docker daemon, and post-update image cleanup
+  (`docker image rm` / `docker image prune`) can otherwise remove content a
+  concurrent pull is still committing in containerd.
 - **Runs start in the background, not in a popup.** Deploys, lifecycle actions
   and repo queues show a small status chip in the bottom-left corner: a pulsing
   dot, the current step and a clock that ticks every second even between log

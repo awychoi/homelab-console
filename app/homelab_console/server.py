@@ -198,6 +198,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 raise ApiError(404, "not found")
         except ApiError as exc:
             self._send_json(exc.status, {"error": str(exc), **exc.extra})
+        except RunError as exc:
+            # A busy host/stack is a conflict, not a server bug: deploy,
+            # lifecycle and rollback used to turn this into a 500.
+            self._send_json(409, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
         except HostError as exc:

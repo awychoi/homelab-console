@@ -775,6 +775,7 @@ def compose_streamed(
     *,
     on_line,
     timeout: float = 600,
+    idle_timeout: float | None = None,
     heartbeat: float | None = 20.0,
     on_heartbeat=None,
     extra: str = "",
@@ -787,6 +788,7 @@ def compose_streamed(
         _compose_command(stack_name, action, remote_root, extra),
         on_line=on_line,
         timeout=timeout,
+        idle_timeout=idle_timeout,
         heartbeat=heartbeat,
         on_heartbeat=on_heartbeat,
     )

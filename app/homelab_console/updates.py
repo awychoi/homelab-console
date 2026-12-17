@@ -37,6 +37,15 @@ IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
 SAFETY = profiles.BUILTIN_SAFETY
 DEFAULT_SAFETY = profiles.DEFAULT_SAFETY
 
+# Image pulls are network-bound and can run well past the old ten-minute wall
+# clock: a successful n8n 3.5.3 pull took 9m39s, and the next one was still
+# extracting when its 600s budget expired.  Progress now resets the quiet
+# window; the absolute ceiling is only a backstop for an endless pull.
+PULL_TIMEOUT_S = 3600
+PULL_IDLE_TIMEOUT_S = 600
+RECREATE_TIMEOUT_S = 1800
+RECREATE_IDLE_TIMEOUT_S = 300
+
 
 ACTION_LABELS = {
     "update": "Update & deploy",
@@ -871,7 +880,15 @@ def _elapsed(seconds: float) -> str:
     return f"{total // 60}m{total % 60:02d}s"
 
 
-def _stream_step(host: Host, command: str, log: Callable[[str], None], *, label: str, timeout: float):
+def _stream_step(
+    host: Host,
+    command: str,
+    log: Callable[[str], None],
+    *,
+    label: str,
+    timeout: float,
+    idle_timeout: float | None = None,
+):
     """Run a remote step, echoing output live and beating while it is quiet.
 
     A pull can spend several minutes inside Docker without printing anything;
@@ -890,6 +907,7 @@ def _stream_step(host: Host, command: str, log: Callable[[str], None], *, label:
         command,
         on_line=line,
         timeout=timeout,
+        idle_timeout=idle_timeout,
         heartbeat=20.0,
         on_heartbeat=beat,
     )
@@ -900,17 +918,32 @@ def _compose_recreate(host: Host, stack: stacks.Stack, remote_root: str, service
     quoted = " ".join(shlex.quote(service) for service in services if service)
     pull_cmd = f"cd {shlex.quote(directory)} && docker compose pull {quoted}".strip()
     log(f"   $ docker compose pull {quoted}")
-    pulled = _stream_step(host, pull_cmd, log, label="pulling image", timeout=600)
+    pulled = _stream_step(
+        host,
+        pull_cmd,
+        log,
+        label="pulling image",
+        timeout=PULL_TIMEOUT_S,
+        idle_timeout=PULL_IDLE_TIMEOUT_S,
+    )
     if pulled.returncode != 0:
         detail = f"{pulled.stdout or ''}\n{pulled.stderr or ''}"
         if "no matching manifest" in detail:
             log("   ! the tag has no image for this host's CPU architecture")
         if pulled.returncode == 124:
-            log("   ! the pull hit its 600s budget and was cancelled")
+            reason = (pulled.stderr or "").strip() or "time budget expired"
+            log(f"   ! the pull was stopped ({reason})")
         raise UpdateError(f"docker compose pull failed (rc={pulled.returncode})")
     up_cmd = f"cd {shlex.quote(directory)} && docker compose up -d --remove-orphans"
     log("   $ docker compose up -d --remove-orphans")
-    up = _stream_step(host, up_cmd, log, label="recreating containers", timeout=300)
+    up = _stream_step(
+        host,
+        up_cmd,
+        log,
+        label="recreating containers",
+        timeout=RECREATE_TIMEOUT_S,
+        idle_timeout=RECREATE_IDLE_TIMEOUT_S,
+    )
     if up.returncode != 0:
         raise UpdateError(f"docker compose up failed (rc={up.returncode})")
 

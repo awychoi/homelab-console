@@ -210,18 +210,23 @@ class TaskManager:
             return [run.public(since=10**9) for run in runs]
 
     def _active_locked(self, host: str = "", svc: str = "") -> Run | None:
+        """The active run that conflicts with the requested scope.
+
+        Host lookups ignore ``svc``: every stack on that host shares one
+        Docker daemon (and update cleanup prunes its content store), so only
+        one host operation may run at a time.  Hostless runs such as the repo
+        push queue also match because they may commit the same workspace
+        files an update is editing.
+        """
         for run in self.runs.values():
             if run.status != "running":
                 continue
-            if host and run.host and run.host != host:
-                continue
-            if svc and run.svc and run.svc != svc:
-                continue
-            if run.kind == "deploy":
-                if host and run.host != host:
+            if host:
+                # Any stack on the host conflicts: Docker state is shared.
+                if run.host and run.host != host:
                     continue
-                if svc and run.svc != svc:
-                    continue
+            elif svc and run.svc and run.svc != svc:
+                continue
             return run
         return None
 
@@ -268,8 +273,11 @@ class TaskManager:
             if idle_for:
                 active = self._active_locked(*idle_for)
                 if active:
+                    scope = (
+                        f"{idle_for[0]}/{idle_for[1]}" if idle_for[1] else (idle_for[0] or "the fleet")
+                    )
                     raise RunError(
-                        f"a run is already active for {idle_for[0]}/{idle_for[1]}: {active.id}"
+                        f"a run is already active for {scope}: {active.id} — wait for it to finish"
                     )
             self.runs[run_id] = run
         self.store.start_run(run_id, kind, host, svc, str(log_path))
@@ -368,12 +376,28 @@ class TaskManager:
 
             if action == "pull":
                 run.emit(">> docker compose pull")
-                pulled = _stream_compose(run, host, stack_name, "pull", self.settings.remote_root, timeout=600)
+                pulled = _stream_compose(
+                    run,
+                    host,
+                    stack_name,
+                    "pull",
+                    self.settings.remote_root,
+                    timeout=updates.PULL_TIMEOUT_S,
+                    idle_timeout=updates.PULL_IDLE_TIMEOUT_S,
+                )
                 if pulled.returncode != 0:
                     raise stacks.StackError(f"docker compose pull failed (rc={pulled.returncode})")
             else:
                 run.emit(">> docker compose up -d --remove-orphans")
-                upped = _stream_compose(run, host, stack_name, "up", self.settings.remote_root, timeout=300)
+                upped = _stream_compose(
+                    run,
+                    host,
+                    stack_name,
+                    "up",
+                    self.settings.remote_root,
+                    timeout=updates.RECREATE_TIMEOUT_S,
+                    idle_timeout=updates.RECREATE_IDLE_TIMEOUT_S,
+                )
                 if upped.returncode != 0:
                     raise stacks.StackError(f"docker compose up failed (rc={upped.returncode})")
 
@@ -400,7 +424,7 @@ class TaskManager:
         return self.start(
             "deploy", work, host=host_alias, svc=stack_name,
             title=f"deploy {host_alias}/{stack_name}",
-            idle_for=(host_alias, stack_name),
+            idle_for=(host_alias, ""),
         )
 
     # ----------------------------------------------------------- lifecycle
@@ -433,7 +457,7 @@ class TaskManager:
         return self.start(
             "lifecycle", work, host=host_alias, svc=stack_name,
             title=f"{action} {host_alias}/{stack_name}",
-            idle_for=(host_alias, stack_name),
+            idle_for=(host_alias, ""),
         )
 
     # ------------------------------------------------------------- reclaim
@@ -574,7 +598,7 @@ class TaskManager:
         run = self.start(
             "update", work, host=host_alias, svc=stack_name, service=service,
             title=f"update {host_alias}/{stack_name}",
-            idle_for=(host_alias, stack_name),
+            idle_for=(host_alias, ""),
         )
         if self.store.policy(host_alias, stack_name):
             self.store.mark_policy_attempt(host_alias, stack_name, "", applied=False)
@@ -749,7 +773,7 @@ class TaskManager:
         return self.start(
             "rollback", work, host=host_alias, svc=stack_name,
             title=f"rollback {host_alias}/{stack_name}",
-            idle_for=(host_alias, stack_name),
+            idle_for=(host_alias, ""),
         )
 
     # ------------------------------------------------------------- secrets
@@ -766,7 +790,7 @@ class TaskManager:
         return self.start(
             "secrets", work, host=host_alias, svc=stack_name,
             title=f"rotate {spec.key} on {host_alias}/{stack_name}",
-            idle_for=(host_alias, stack_name),
+            idle_for=(host_alias, ""),
         )
 
     # -------------------------------------------------------- auto updates
@@ -952,7 +976,16 @@ def _fmt_elapsed(seconds: float) -> str:
     return f"{total}s" if total < 60 else f"{total // 60}m{total % 60:02d}s"
 
 
-def _stream_compose(run: Run, host, stack_name: str, action: str, remote_root: str, *, timeout: float):
+def _stream_compose(
+    run: Run,
+    host,
+    stack_name: str,
+    action: str,
+    remote_root: str,
+    *,
+    timeout: float,
+    idle_timeout: float | None = None,
+):
     """Run a compose pull/up, echoing progress and a heartbeat into the run."""
 
     def line(text: str) -> None:
@@ -968,6 +1001,7 @@ def _stream_compose(run: Run, host, stack_name: str, action: str, remote_root: s
         remote_root,
         on_line=line,
         timeout=timeout,
+        idle_timeout=idle_timeout,
         heartbeat=20.0,
         on_heartbeat=beat,
     )
