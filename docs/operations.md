@@ -311,6 +311,13 @@ snapshot repo files
   Postgres/Redis are compatibility-managed only inside an Immich stack.
 - Compose-only rollback is automatic. Data rollback is not: use the profile's
   backup note or dump.
+- **There is no cancel button for a running update.** An update is a thread in
+  the console backend, and quitting the app kills its SSH child without
+  waiting for a rollback. To stop a pull, terminate the host's
+  `docker compose pull` step; the non-zero exit enters the normal failure path
+  and restores the snapshot. That only restores compose files — once a newer
+  image has started migrating data, roll back with the matching database dump
+  instead.
 
 The detailed release rules are in
 [Homelab Console → Updates](console.md#updates-that-verify-themselves).
