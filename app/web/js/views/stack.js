@@ -1,6 +1,6 @@
 import * as ui from '../ui.js';
 import { pageHead, stateBanner, runtimePill, syncPill, safetyBadge, containerStatePill } from './common.js';
-import { showDeploy, showLifecycle, showUpdate, showRollback, showRotateSecret, renderPlan } from '../flows.js';
+import { showDeploy, showLifecycle, showUpdate, showRollback, showRotateSecret, renderPlan, showReleaseNotes } from '../flows.js';
 import { filterNoticeHtml } from '../notices.js';
 import { openHostTerminal } from '../terminal.js';
 import { openRunLog, runForTarget } from '../runwatch.js';
@@ -73,7 +73,10 @@ function targetAction(ctx, host, name, target) {
   const actionButton = actions.length
     ? `<button class="btn ghost sm" data-update-target="${esc(target.service)}"${running ? ' disabled' : ''}${running ? ` title="${esc(label)}"` : ''}>${icon('updates', 12)} ${esc(shortLabels[action] || action)}</button>`
     : '';
-  return `<div class="btn-group">${control}${actionButton}</div>`;
+  const notesButton = actions.length && target.latest
+    ? `<button class="btn ghost sm" type="button" data-release-notes="${esc(target.service)}" title="Read the release notes for ${esc(target.latest)} before updating">${icon('file', 12)} Release notes</button>`
+    : '';
+  return `<div class="btn-group">${control}${notesButton}${actionButton}</div>`;
 }
 
 function pinsTable(ctx, host, name, detail) {
@@ -84,7 +87,7 @@ function pinsTable(ctx, host, name, detail) {
     <tbody>${targets.map((target) => `<tr>
       <td class="main-cell"><span class="mono cell-strong">${esc(target.service)}</span>${target.services_affected?.length > 1 ? `<span class="sub">+ ${esc(target.services_affected.slice(1).join(', '))}</span>` : '<span class="sub">' + esc(target.source?.label || 'image') + '</span>'}</td>
       <td class="mono">${esc(target.current_display === '(no tag)' ? '—' : target.current_display || '—')}${target.drift ? `<span class="sub text-warn">running ${esc(target.running_tag)}</span>` : ''}</td>
-      <td class="mono">${target.latest ? `<a href="${esc(target.url || '#')}" target="_blank" rel="noopener">${esc(target.latest)}</a>` : '<span class="dim">—</span>'}${target.latest_published ? `<span class="sub" title="${esc(ui.dateTime(target.latest_published))}">released ${esc(ui.ago(target.latest_published))}</span>` : ''}${target.platform_limited && target.upstream_latest && target.latest !== target.upstream_latest ? `<span class="sub text-warn">${esc(target.upstream_latest)} has no ${esc(target.platform || '')} build</span>` : ''}</td>
+      <td class="mono">${target.latest ? `<a href="${esc(target.url || '#')}" target="_blank" rel="noopener">${esc(target.latest)}</a>${target.breaking_changes ? ` <span class="pill tiny bad" title="The release notes include a breaking-changes section">breaking changes</span>` : ''}` : '<span class="dim">—</span>'}${target.latest_published ? `<span class="sub" title="${esc(ui.dateTime(target.latest_published))}">released ${esc(ui.ago(target.latest_published))}</span>` : ''}${target.platform_limited && target.upstream_latest && target.latest !== target.upstream_latest ? `<span class="sub text-warn">${esc(target.upstream_latest)} has no ${esc(target.platform || '')} build</span>` : ''}</td>
       <td>${ui.pill(target.status, target.status === 'update-available' ? 'update' : target.status)}<span class="sub">${safetyBadge(target.safety?.level)}</span></td>
       <td class="actions">${targetAction(ctx, host, name, target)}</td>
     </tr>`).join('')}</tbody>
@@ -746,6 +749,14 @@ export default {
           const detail = getCache(ctx, host, name)?.data;
           const target = (detail?.targets || []).find((item) => item.service === button.dataset.updateTarget);
           if (target) showUpdate(ctx, target);
+          else ui.toast('Target changed', 'warn', 'Refresh the stack before updating.');
+        });
+      });
+      page.querySelectorAll('[data-release-notes]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const detail = getCache(ctx, host, name)?.data;
+          const target = (detail?.targets || []).find((item) => item.service === button.dataset.releaseNotes);
+          if (target) showReleaseNotes(ctx, target);
           else ui.toast('Target changed', 'warn', 'Refresh the stack before updating.');
         });
       });

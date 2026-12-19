@@ -15,10 +15,11 @@ APP = Path(__file__).resolve().parents[1]
 if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
 
+from homelab_console import releases, util  # noqa: E402
 from homelab_console.app_service import AppService  # noqa: E402
 from homelab_console.config import Settings  # noqa: E402
 from homelab_console.runner import RunError  # noqa: E402
-from homelab_console.server import ConsoleHTTPServer  # noqa: E402
+from homelab_console.server import ConsoleHandler, ConsoleHTTPServer  # noqa: E402
 
 TOKEN = "test-token"
 
@@ -601,6 +602,92 @@ class ServiceMetadataApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 409)
         self.assertIn("already active", payload["error"])
+
+    def _notes_target(self):
+        return {
+            "host": "pi-a",
+            "stack": "app",
+            "service": "app",
+            "latest": "2.11.0",
+            "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v2.11.0",
+            "source": {
+                "kind": "github",
+                "github_repo": "paperless-ngx/paperless-ngx",
+                "key": "ghcr.io/paperless-ngx/paperless-ngx",
+                "label": "Paperless",
+            },
+        }
+
+    def test_release_notes_are_served_from_cached_github_notes(self):
+        key = "ghcr.io/paperless-ngx/paperless-ngx"
+        entry = releases.ReleaseEntry(
+            key=key,
+            kind="github",
+            label="Paperless",
+            latest="2.11.0",
+            published_at=1797603134,
+            url=self._notes_target()["url"],
+            checked_at=util.now_ts(),
+            extra={
+                "release_notes": "# 2.11.0\n\n## Breaking changes\n\nMigrate first.",
+                "release_notes_checked": True,
+                "release_title": "Paperless 2.11.0",
+                "breaking_changes": True,
+                "published": "2026-12-18T14:12:14Z",
+            },
+        )
+        self.app.monitor.releases.entries[key] = entry
+        with mock.patch.object(ConsoleHandler, "_target", return_value=self._notes_target()):
+            status, payload = self.request(
+                "GET", "/api/updates/release-notes?host=pi-a&stack=app&service=app"
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["available"])
+        self.assertTrue(payload["breaking"])
+        self.assertEqual(payload["body"], entry.extra["release_notes"])
+        self.assertEqual(payload["tag"], "2.11.0")
+        self.assertEqual(payload["source"], "Paperless")
+
+    def test_release_notes_fetch_the_exact_github_tag_without_a_cache_entry(self):
+        fresh = {
+            "tag": "2.11.0",
+            "title": "Paperless 2.11.0",
+            "body": "## Breaking changes\n\nMigrate first.",
+            "url": self._notes_target()["url"],
+            "published": "2026-12-18T14:12:14Z",
+            "published_at": 1797603134,
+            "breaking": True,
+        }
+        with (
+            mock.patch.object(ConsoleHandler, "_target", return_value=self._notes_target()),
+            mock.patch.object(releases, "github_release_notes", return_value=fresh) as fetch,
+        ):
+            status, payload = self.request(
+                "GET", "/api/updates/release-notes?host=pi-a&stack=app&service=app"
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["available"])
+        self.assertTrue(payload["breaking"])
+        self.assertEqual(payload["body"], fresh["body"])
+        fetch.assert_called_once_with(
+            "paperless-ngx/paperless-ngx", "2.11.0", self.app.settings.github_token
+        )
+
+    def test_release_notes_explain_when_the_source_is_not_github(self):
+        target = self._notes_target()
+        target["source"] = {"kind": "dockerhub", "label": "Docker Hub"}
+        with mock.patch.object(ConsoleHandler, "_target", return_value=target):
+            status, payload = self.request(
+                "GET", "/api/updates/release-notes?host=pi-a&stack=app&service=app"
+            )
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["available"])
+        self.assertIn("GitHub-backed", payload["message"])
+        self.assertEqual(payload["url"], target["url"])
+
+    def test_release_notes_require_host_stack_and_service(self):
+        status, _payload = self.request("GET", "/api/updates/release-notes?host=pi-a&stack=app")
+        self.assertEqual(status, 400)
 
 
 if __name__ == "__main__":

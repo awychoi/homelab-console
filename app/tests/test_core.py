@@ -354,6 +354,50 @@ class ReleaseTests(unittest.TestCase):
                 releases.github_latest("owner/nightly-only")
         self.assertIn("no stable version tags", str(caught.exception))
 
+    def test_github_latest_carries_release_notes(self):
+        payload = {
+            "tag_name": "v1.0.0",
+            "name": "Release 1.0",
+            "html_url": "https://github.com/owner/app/releases/tag/v1.0.0",
+            "published_at": "2026-12-18T14:12:14Z",
+            "body": "## Breaking changes\n\nMigrate first.",
+        }
+        with unittest.mock.patch.object(releases, "http_json", return_value=(200, payload, {})):
+            result = releases.github_latest("owner/app")
+        self.assertEqual(result["title"], "Release 1.0")
+        self.assertIn("## Breaking changes", result["body"])
+
+    def test_github_release_notes_look_up_the_candidate_tag(self):
+        payload = {
+            "tag_name": "v1.0.0",
+            "name": "Release 1.0",
+            "html_url": "https://github.com/owner/app/releases/tag/v1.0.0",
+            "published_at": "2026-12-18T14:12:14Z",
+            "body": "## Breaking changes\n\nMigrate first.",
+        }
+        with unittest.mock.patch.object(releases, "http_json", return_value=(200, payload, {})) as fetch:
+            notes = releases.github_release_notes("owner/app", "v1.0.0")
+        self.assertEqual(fetch.call_args.args[0], "https://api.github.com/repos/owner/app/releases/tags/v1.0.0")
+        self.assertEqual(notes["tag"], "v1.0.0")
+        self.assertEqual(notes["title"], "Release 1.0")
+        self.assertIn("Migrate first", notes["body"])
+        self.assertTrue(notes["breaking"])
+        self.assertEqual(notes["published_at"], releases.parse_timestamp(payload["published_at"]))
+
+    def test_github_release_notes_404_names_the_missing_tag(self):
+        with unittest.mock.patch.object(
+            releases, "http_json", return_value=(404, {"message": "Not Found"}, {})
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                releases.github_release_notes("owner/app", "v9.9.9")
+        self.assertIn("no release notes for owner/app@v9.9.9", str(caught.exception))
+
+    def test_breaking_changes_are_detected_from_headings(self):
+        self.assertTrue(releases.mentions_breaking_changes("## Breaking changes\nMigrate."))
+        self.assertTrue(releases.mentions_breaking_changes("### 🚨 Breaking Changes"))
+        self.assertTrue(releases.mentions_breaking_changes("**Breaking changes**\nMigrate."))
+        self.assertFalse(releases.mentions_breaking_changes("This release has no breaking changes."))
+
     def test_docker_hub_404_names_the_repository(self):
         with unittest.mock.patch.object(releases, "http_json", return_value=(404, {"message": "object not found"}, {})):
             with self.assertRaises(RuntimeError) as caught:
@@ -469,6 +513,31 @@ class ReleaseCacheTests(unittest.TestCase):
         entry = self.service.entries["example/current"]
         self.assertEqual(entry.kind, "github")
         self.assertEqual(entry.latest, "v1.0.0")
+
+    def test_legacy_github_cache_gets_release_notes_on_next_refresh(self):
+        now = util.now_ts()
+        self.settings.values["release_sources"] = {
+            "ghcr.io/owner/app": {"kind": "github", "github_repo": "owner/app", "label": "App"},
+        }
+        self.service.reload_overrides()
+        self.service.entries["ghcr.io/owner/app"] = releases.ReleaseEntry(
+            key="ghcr.io/owner/app", kind="github", label="App", latest="v1.0.0", checked_at=now,
+        )
+        payload = {
+            "tag": "v1.0.0",
+            "url": "https://github.com/owner/app/releases/tag/v1.0.0",
+            "published": "2026-12-18T14:12:14Z",
+            "title": "Release 1.0",
+            "body": "## Breaking changes\n\nMigrate first.",
+        }
+        with unittest.mock.patch.object(releases, "github_latest", return_value=payload):
+            summary = self.service.refresh([{"repo": "ghcr.io/owner/app"}])
+        self.assertEqual(summary["checked"], 1)
+        entry = self.service.entries["ghcr.io/owner/app"]
+        self.assertTrue(entry.extra["release_notes_checked"])
+        self.assertEqual(entry.extra["release_title"], "Release 1.0")
+        self.assertTrue(entry.extra["breaking_changes"])
+        self.assertIn("Migrate first", entry.extra["release_notes"])
 
     def test_failed_check_retries_on_the_short_ttl(self):
         # A transient DNS failure must not be cached for the six-hour success
@@ -823,6 +892,21 @@ services:
         target = updates.build_targets(stack, runtime, self.service)[0]
         self.assertEqual(target["latest"], "2.11.7-alpine")
         self.assertEqual(target["latest_published"], released)
+
+    def test_breaking_changes_flag_comes_from_release_notes(self):
+        stack_dir = self.root / "stacks" / "pi3" / "caddy"
+        stack_dir.mkdir()
+        (stack_dir / "docker-compose.yml").write_text(
+            "services:\n  web:\n    image: caddy:2.11.6\n"
+        )
+        stack = stacks.get_stack(self.settings, "pi3", "caddy")
+        entry = self._entry("caddy", "2.11.7")
+        entry.extra["breaking_changes"] = True
+        self.service.entries["caddy"] = entry
+        runtime = {"containers": [{"service": "web", "image_tag": "2.11.6", "repo_digests": [], "state": "running"}]}
+        target = updates.build_targets(stack, runtime, self.service)[0]
+        self.assertTrue(target["breaking_changes"])
+        self.assertEqual(target["actions"], ["update"])
 
     def test_arch_incompatible_latest_is_not_proposed(self):
         stack_dir = self.root / "stacks" / "pi3" / "caddy"

@@ -26,6 +26,7 @@ import ssl
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
@@ -789,6 +790,8 @@ def github_latest(repo: str, token: str = "") -> dict[str, str]:
             "tag": str(payload["tag_name"]),
             "url": str(payload.get("html_url") or f"https://github.com/{repo}/releases"),
             "published": str(payload.get("published_at") or ""),
+            "title": str(payload.get("name") or payload["tag_name"]),
+            "body": str(payload.get("body") or ""),
         }
     if status == 404:
         # A 404 on releases/latest is normal for a repository that only pushes
@@ -809,7 +812,13 @@ def github_latest(repo: str, token: str = "") -> dict[str, str]:
             stable = [tag for tag in tags if version_numbers(tag) and not PRERELEASE_RE.search(tag)]
             if stable:
                 best = max(stable, key=lambda tag: version_numbers(tag) or (0,))
-                return {"tag": best, "url": f"https://github.com/{repo}/tags", "published": ""}
+                return {
+                    "tag": best,
+                    "url": f"https://github.com/{repo}/tags",
+                    "published": "",
+                    "title": best,
+                    "body": "",
+                }
             if tags:
                 raise RuntimeError(f"GitHub repository {repo} has no stable version tags")
         raise RuntimeError(f"GitHub repository {repo} has no usable releases or tags")
@@ -817,6 +826,59 @@ def github_latest(repo: str, token: str = "") -> dict[str, str]:
         raise RuntimeError("GitHub rate limit hit — add a token in Settings or retry later")
     detail = payload.get("message") if isinstance(payload, dict) else str(payload)[:200]
     raise RuntimeError(f"GitHub returned HTTP {status}: {detail}")
+
+
+def github_release_notes(repo: str, tag: str, token: str = "") -> dict[str, Any]:
+    """Fetch one GitHub release's notes for the exact candidate tag.
+
+    ``github_latest`` carries the body for the source's newest release.  A
+    target can be filtered by platform (or its cached entry predates that
+    field), so reading notes is an explicit lookup for the tag being offered.
+    """
+    headers = {"Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    encoded = urllib.parse.quote(str(tag), safe="")
+    status, payload, _ = http_json(
+        f"https://api.github.com/repos/{repo}/releases/tags/{encoded}", headers
+    )
+    if status == 200 and isinstance(payload, dict):
+        body = str(payload.get("body") or "")
+        return {
+            "tag": str(payload.get("tag_name") or tag),
+            "title": str(payload.get("name") or tag),
+            "body": body,
+            "url": str(
+                payload.get("html_url")
+                or f"https://github.com/{repo}/releases/tag/{encoded}"
+            ),
+            "published": str(payload.get("published_at") or ""),
+            "published_at": parse_timestamp(payload.get("published_at")),
+            "breaking": mentions_breaking_changes(body),
+        }
+    if status == 404:
+        raise RuntimeError(
+            f"GitHub has no release notes for {repo}@{tag} — the project may publish tags only"
+        )
+    if status in (403, 429):
+        raise RuntimeError("GitHub rate limit hit — add a token in Settings or retry later")
+    detail = payload.get("message") if isinstance(payload, dict) else str(payload)[:200]
+    raise RuntimeError(f"GitHub returned HTTP {status}: {detail}")
+
+
+def mentions_breaking_changes(body: str) -> bool:
+    """Whether release notes have a heading calling out breaking changes."""
+    for line in str(body or "").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        heading = bool(re.match(r"^#{1,6}\s+", text))
+        bold = (text.startswith("**") and text.endswith("**")) or (
+            text.startswith("__") and text.endswith("__")
+        )
+        if (heading or bold) and re.search(r"\bbreaking\b", text, re.IGNORECASE):
+            return True
+    return False
 
 
 # ------------------------------------------------------------- cache type
@@ -1016,7 +1078,16 @@ class ReleaseService:
                 and cached.latest
                 and "latest_by_platform" not in cached.extra
             )
-            if cached and not force and not missing_age and not missing_platforms:
+            # GitHub bodies keep the "Release notes" reader instant and let
+            # the Updates row flag a breaking-changes heading.  Older caches
+            # are re-checked once to pick that field up.
+            missing_notes = bool(
+                cached
+                and cached.kind == "github"
+                and cached.latest
+                and not cached.extra.get("release_notes_checked")
+            )
+            if cached and not force and not missing_age and not missing_platforms and not missing_notes:
                 # A failed check must not be cached for the success TTL.  The
                 # old ordering tested the error TTL only after the success TTL
                 # had already continued, so one DNS blip pinned every source to
@@ -1088,6 +1159,11 @@ class ReleaseService:
                 entry.url = payload["url"]
                 entry.source_name = f"GitHub · {source.github_repo}"
                 entry.extra["published"] = payload.get("published", "")
+                body = str(payload.get("body") or "")
+                entry.extra["release_notes"] = body
+                entry.extra["release_title"] = str(payload.get("title") or entry.latest)
+                entry.extra["release_notes_checked"] = True
+                entry.extra["breaking_changes"] = mentions_breaking_changes(body)
             elif source.kind == "dockerhub":
                 tags = dockerhub_tags(source.hub_repo or source.key)
                 entry.source_name = f"Docker Hub · {source.hub_repo or source.key}"

@@ -1,6 +1,7 @@
 import { api, ApiError } from './api.js';
 import * as ui from './ui.js';
 import { trackRun } from './runwatch.js';
+import { renderReleaseNotes } from './markdown.js';
 
 const { esc, icon, toast, openModal, confirmDialog } = ui;
 
@@ -511,6 +512,66 @@ export function showBatchQueue(ctx, batch) {
 }
 
 /* ------------------------------------------------------------------- update */
+export async function showReleaseNotes(ctx, target) {
+  const query = new URLSearchParams({
+    host: target.host,
+    stack: target.stack,
+    service: target.service,
+  });
+  const ref = openModal({
+    title: `Release notes · ${target.latest || 'latest'}`,
+    subtitle: `${target.host}/${target.stack} · ${target.service}`,
+    className: 'wide',
+    body: `<div class="muted release-notes-loading"><span class="spinner sm" aria-hidden="true"></span> Loading release notes…</div>`,
+    footer: `<span class="note" data-notes-note></span><div class="spacer"></div>
+      <a class="btn ghost sm" data-notes-link target="_blank" rel="noopener noreferrer" hidden>${icon('external', 12)} Open release page</a>
+      <button class="btn ghost" data-cancel>Close</button>`,
+  });
+  ref.footer.querySelector('[data-cancel]').addEventListener('click', ref.close);
+  const link = ref.footer.querySelector('[data-notes-link]');
+  try {
+    const notes = await api.get(`/api/updates/release-notes?${query.toString()}`);
+    const href = notes.url || target.url || '';
+    if (notes.available) {
+      if (link && href) {
+        link.href = href;
+        link.hidden = false;
+        link.innerHTML = `${icon('external', 12)} Open on GitHub`;
+      }
+      const note = ref.footer.querySelector('[data-notes-note]');
+      if (note) {
+        note.textContent = notes.published_at
+          ? `Published ${ui.dateTime(notes.published_at)}`
+          : 'Upstream release notes';
+      }
+      const warning = notes.breaking
+        ? `<div class="warn-box mb-2" data-breaking-changes>${icon('alert')}<div><strong>Breaking changes are called out in these release notes.</strong> Read that section before updating this service.</div></div>`
+        : '';
+      const body = String(notes.body || '').trim();
+      ref.body.innerHTML = `${warning}
+        <div class="release-meta muted tiny mb-2"><span class="mono">${esc(notes.tag || target.latest || '')}</span>${notes.title && notes.title !== notes.tag ? ` · ${esc(notes.title)}` : ''}${notes.source ? ` · ${esc(notes.source)}` : ''}${notes.published_at ? ` · ${esc(ui.dateTime(notes.published_at))}` : ''}</div>
+        ${body
+          ? `<div class="release-notes">${renderReleaseNotes(body)}</div>`
+          : `<div class="info-box">${icon('info')}<div>This release has no written notes. Use the upstream release page for the full details.</div></div>`}`;
+      return;
+    }
+    if (link && href) {
+      link.href = href;
+      link.hidden = false;
+      link.innerHTML = `${icon('external', 12)} Open source page`;
+    }
+    ref.body.innerHTML = `<div class="info-box">${icon('info')}<div>${esc(notes.message || 'Release notes are not available for this update source.')}</div></div>`;
+  } catch (error) {
+    if (link && target.url) {
+      link.href = target.url;
+      link.hidden = false;
+      link.innerHTML = `${icon('external', 12)} Open release page`;
+    }
+    ref.body.innerHTML = `<div class="danger-box">${icon('alert')}<div><strong>Could not load release notes.</strong><br>${esc(ui.errorText(error))}</div></div>
+      <div class="hint mt-2">You can still read them on the upstream release page.</div>`;
+  }
+}
+
 export async function showUpdate(ctx, target, preferredAction = null) {
   const actions = target.actions || [];
   if (!actions.length) {
@@ -566,6 +627,7 @@ export async function showUpdate(ctx, target, preferredAction = null) {
       <div class="hint mt-1">The console edits the compose file in the repo, snapshots it, expands the change, then pushes and recreates. On a failed health check it automatically restores the previous compose files and re-ups.</div>
     `,
     footer: `<span class="note">Compose-only rollback is automatic.</span><div class="spacer"></div>
+      <button class="btn ghost" data-open-release-notes>${icon('file', 12)} Release notes</button>
       <button class="btn ghost" data-cancel>Cancel</button>
       <button class="btn primary" data-apply ${critical ? 'disabled' : ''}>Update & deploy</button>`,
   });
@@ -641,6 +703,7 @@ export async function showUpdate(ctx, target, preferredAction = null) {
   select.addEventListener('change', renderPreview);
   ack?.addEventListener('change', () => { applyButton.disabled = !ack.checked; });
   ref.footer.querySelector('[data-cancel]').addEventListener('click', ref.close);
+  ref.footer.querySelector('[data-open-release-notes]').addEventListener('click', () => showReleaseNotes(ctx, target));
   applyButton.addEventListener('click', async () => {
     const restore = busy(applyButton, 'Starting…');
     try {

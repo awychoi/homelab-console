@@ -317,6 +317,7 @@ def build_targets(
             "checked_at": entry.checked_at if entry else 0,
             "checked_iso": util.iso(entry.checked_at) if entry and entry.checked_at else "",
             "url": entry.url if entry else "",
+            "breaking_changes": bool(entry and entry.extra.get("breaking_changes")),
             "error": entry.error if entry else "",
             "guidance": entry.guidance if entry else source.guidance,
             "managed_by": source.managed_by,

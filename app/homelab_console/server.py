@@ -387,7 +387,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if rest and rest[0] == "stacks":
             return self._stacks(method, rest[1:], query)
         if rest and rest[0] == "updates":
-            return self._updates(method, rest[1:])
+            return self._updates(method, rest[1:], query)
         if rest and rest[0] == "policies":
             return self._policies(method)
         if rest and rest[0] == "activity":
@@ -1145,7 +1145,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         )
 
     # ------------------------------------------------------------- updates
-    def _updates(self, method: str, rest: list[str]) -> None:
+    def _updates(self, method: str, rest: list[str], query: dict[str, list[str]]) -> None:
         if method == "GET" and not rest:
             state = self.app.monitor.state()
             return self._send_json(
@@ -1159,6 +1159,70 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                     "summary": updates.targets_summary(state.get("updates", [])),
                 },
             )
+        if method == "GET" and rest == ["release-notes"]:
+            host = str((query.get("host") or [""])[0]).strip()
+            stack_name = str((query.get("stack") or [""])[0]).strip()
+            service = str((query.get("service") or [""])[0]).strip()
+            if not HOST_RE.match(host) or not STACK_NAME_RE.match(stack_name) or not service:
+                raise ApiError(400, "host, stack and service are required")
+            host_obj, _stack_obj = self._require_stack(host, stack_name)
+            if host_obj.local:
+                raise ApiError(400, "local stacks do not have release notes")
+            target = self._target(host, stack_name, service)
+            if target is None:
+                raise ApiError(404, "update target not found")
+            source = target.get("source") or {}
+            base = {
+                "host": host,
+                "stack": stack_name,
+                "service": service,
+                "tag": target.get("latest") or "",
+                "url": target.get("url") or "",
+                "source": source.get("label") or source.get("kind") or "",
+            }
+            if source.get("kind") != "github" or not source.get("github_repo"):
+                return self._send_json(
+                    200,
+                    {
+                        **base,
+                        "available": False,
+                        "message": (
+                            "Release notes are only available for GitHub-backed release "
+                            "sources. Open the source page for this image instead."
+                        ),
+                    },
+                )
+            if not target.get("latest"):
+                raise ApiError(409, "this target has no release candidate to read")
+            entry = self.app.monitor.releases.entries.get(str(source.get("key") or ""))
+            if (
+                entry
+                and entry.latest == target["latest"]
+                and entry.extra.get("release_notes_checked")
+            ):
+                return self._send_json(
+                    200,
+                    {
+                        **base,
+                        "available": True,
+                        "tag": entry.latest,
+                        "title": str(entry.extra.get("release_title") or entry.latest),
+                        "body": str(entry.extra.get("release_notes") or ""),
+                        "url": entry.url or base["url"],
+                        "published": str(entry.extra.get("published") or ""),
+                        "published_at": entry.published_at,
+                        "breaking": bool(entry.extra.get("breaking_changes")),
+                    },
+                )
+            try:
+                notes = releases.github_release_notes(
+                    str(source["github_repo"]),
+                    str(target["latest"]),
+                    self.app.settings.github_token,
+                )
+            except Exception as exc:
+                raise ApiError(502, f"Could not load release notes: {exc}") from exc
+            return self._send_json(200, {**base, **notes, "available": True})
         if method == "POST" and rest == ["check"]:
             started = self.app.monitor.check_releases_now(force=True)
             return self._send_json(202, {"started": started, "release_check": self.app.monitor.release_status()})

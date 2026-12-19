@@ -634,6 +634,16 @@ snapshot repo files
   console-created copy; **Dump fresh copy on Pi** streams `pg_dumpall` into the
   configured console folder, validates it, and keeps it on the Pi for a local
   restore.
+- **Read the release notes before choosing to update.** Every actionable
+  update row, the update dialog and the stack page's **Pins & releases**
+  table have a **Release notes** button. It opens the candidate tag's release
+  notes in a scrollable modal. GitHub-backed sources (such as Immich) flag a
+  breaking-changes heading with a warning and a small **breaking changes**
+  badge on the update row; Docker Hub-only sources explain that notes are not
+  available and link to their source page. Links open in the browser; raw
+  HTML in a release body is escaped, with GitHub image tags turned into
+  links. The body is cached by the release check (older caches are rechecked
+  once), and a missing cached entry is fetched for the exact tag on demand.
 - **Update all…** queues available updates for one Pi or the whole fleet. The
   queue is serial: the next update starts only after the previous run has
   passed its health checks. Critical stacks are excluded and must be applied
@@ -914,6 +924,7 @@ must carry a same-origin `Origin`. SSE uses a short-lived, run-scoped
 | POST | `/api/stacks/<host>/<name>/remote-files/delete` | remove explicitly listed host-only files |
 | POST | `/api/stacks` | create a stack from compose |
 | GET/POST | `/api/updates[...]` | targets, check, apply (`review_hash` required) |
+| GET | `/api/updates/release-notes?host=…&stack=…&service=…` | candidate release notes + breaking-changes flag |
 | GET/POST | `/api/updates/bulk[/<id>]` | queue / inspect serial bulk updates |
 | GET/POST | `/api/policies` | off/notify/auto |
 | GET | `/api/activity`, `/api/runs/<id>` | audit trail |
@@ -1027,6 +1038,9 @@ The SPA is deliberately small, so shared primitives carry the consistency:
 - `web/js/ui.js` owns icons, toasts, modals, run streaming, formatting and the
   `plural()` helper. Add a new icon to `ICONS` rather than reaching for an
   external set.
+- `web/js/markdown.js` renders the safe subset of GitHub release-note
+  Markdown used by the reader modal. It escapes raw HTML and only emits
+  `http(s)` links; add formatting here, not as one-off `innerHTML` in a view.
 - `web/js/runwatch.js` owns background run tracking. Non-update runs get the
   bottom-left chip; update runs register against their host/stack/service and
   render the inline `.run-inline` spinner on the owning row instead. Both paths

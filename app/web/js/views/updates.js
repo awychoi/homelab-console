@@ -1,6 +1,6 @@
 import * as ui from '../ui.js';
 import { pageHead, statTile, stateBanner, safetyBadge, stackHref, hostLabel } from './common.js';
-import { showUpdate, showBulkUpdate } from '../flows.js';
+import { showUpdate, showBulkUpdate, showReleaseNotes } from '../flows.js';
 import { openRunLog, runForTarget } from '../runwatch.js';
 
 const { esc, icon } = ui;
@@ -67,8 +67,12 @@ function actionButtons(ctx, target) {
   const extra = actions.slice(1);
   const busy = run?.status === 'running';
   const busyTitle = busy ? 'This update is already running — open the spinner to follow it.' : '';
+  const releaseNotes = target.latest && actions.length
+    ? `<button class="btn ghost sm" type="button" data-release-notes="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" title="Read the release notes for ${esc(target.latest)} before updating">${icon('file', 12)} Release notes</button>`
+    : '';
   return `<div class="btn-group">
     ${inlineRunControl(run)}
+    ${releaseNotes}
     ${primary ? `<button class="btn ${primary === 'update' ? 'primary' : ''} sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(primary)}"${busy ? ' disabled' : ''}${busyTitle ? ` title="${esc(busyTitle)}"` : ''}>${esc(label)}</button>` : ''}
     ${extra.map((action) => `<button class="btn ghost sm" data-update-target="${esc(target.host)}/${esc(target.stack)}/${esc(target.service)}" data-action-name="${esc(action)}"${busy ? ' disabled' : ''}${busyTitle ? ` title="${esc(busyTitle)}"` : ''}>${esc((target.action_labels || {})[action] || action)}</button>`).join('')}
   </div>`;
@@ -101,7 +105,7 @@ function rowHtml(ctx, target) {
   return `<tr>
     <td class="main-cell"><a class="stack-title" href="${stackHref(target.host, target.stack)}" title="Open ${esc(target.host)}/${esc(target.stack)} stack">${esc(serviceLabel(target))}</a><span class="sub">${hostLabel(target.host)} · ${esc(target.stack)}${sharedPinNote(target)}</span></td>
     <td class="mono">${esc(target.current_display || target.current || '(none)')}${target.running_tag && target.running_tag !== target.current ? `<span class="sub">running ${esc(target.running_tag)}</span>` : ''}</td>
-    <td class="mono">${target.latest ? `<a href="${esc(target.url || '#')}" target="_blank" rel="noopener">${esc(target.latest)} ${icon('external', 10)}</a>` : '<span class="dim">—</span>'}${target.latest ? `<span class="sub" ${target.latest_published ? `title="${esc(ui.dateTime(target.latest_published))}"` : ''}>${target.latest_published ? `released ${esc(ui.ago(target.latest_published))}` : 'release age unavailable'}</span>` : ''}${latestNote(target)}</td>
+    <td class="mono">${target.latest ? `<a href="${esc(target.url || '#')}" target="_blank" rel="noopener">${esc(target.latest)} ${icon('external', 10)}</a>${target.breaking_changes ? ` <span class="pill tiny bad" title="The release notes include a breaking-changes section">breaking changes</span>` : ''}` : '<span class="dim">—</span>'}${target.latest ? `<span class="sub" ${target.latest_published ? `title="${esc(ui.dateTime(target.latest_published))}"` : ''}>${target.latest_published ? `released ${esc(ui.ago(target.latest_published))}` : 'release age unavailable'}</span>` : ''}${latestNote(target)}</td>
     <td>${esc(sourceLabel)}${target.error ? `<span class="sub text-warn">${esc(target.error.slice(0, 80))}</span>` : ''}</td>
     <td>${safetyBadge(target.safety?.level)}</td>
     <td>${policySelect(ctx, target)}${policy?.last_applied_version ? `<span class="sub">last ${esc(policy.last_applied_version)}</span>` : ''}</td>
@@ -278,6 +282,17 @@ export default {
     root.querySelectorAll('[data-run-log]').forEach((button) => {
       button.addEventListener('click', () => {
         openRunLog(ctx, button.dataset.runLog, button.dataset.runTitle || 'Update');
+      });
+    });
+    root.querySelectorAll('[data-release-notes]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const [host, stack, service] = (button.dataset.releaseNotes || '').split('/');
+        const target = (ctx.state?.updates || []).find((item) => item.host === host && item.stack === stack && item.service === service);
+        if (!target) {
+          ui.toast('Target changed', 'warn', 'Re-check releases and try again.');
+          return;
+        }
+        showReleaseNotes(ctx, target);
       });
     });
   },

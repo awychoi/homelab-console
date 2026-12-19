@@ -290,11 +290,15 @@ snapshot repo files
   architecture, so an amd64-only tag is not offered to an arm64 Pi; the page
   notes that the newer tag has no build for the host yet.
 - **Updates** shows every actionable target with source, release age, safety and
-  policy. Rows are named by service, with the stack in the secondary line;
-  services sharing one env pin (for example n8n + its runner on `N8N_VERSION`)
-  collapse into one row so they update together. **Update all…** queues a serial
-  fleet/host batch; the queue stops at the first failure and skips critical
-  stacks.
+  policy. Each actionable row has a **Release notes** button (also in the
+  update dialog and the stack page's Pins & releases) that opens the candidate
+  tag's GitHub release notes in the console. A breaking-changes heading gets a
+  warning and a `breaking changes` badge; Docker Hub-only sources link to their
+  source page instead. Rows are named by service, with the stack in the
+  secondary line; services sharing one env pin (for example n8n + its runner
+  on `N8N_VERSION`) collapse into one row so they update together.
+  **Update all…** queues a serial fleet/host batch; the queue stops at the
+  first failure and skips critical stacks.
 - A per-stack policy can be `off`, `notify` or `auto`. `auto` is inert until
   **Enable automatic updates** is on in Settings. The sweeper updates at most one
   stack at a time, only when healthy and in sync, and applies a six-hour cooldown
